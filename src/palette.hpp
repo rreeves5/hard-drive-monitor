@@ -23,9 +23,9 @@ inline constexpr const char* ROW_UNKNOWN  = "#E4E6EA";
 inline constexpr const char* ROW_TEXT = "#000000";
 
 // Dark-mode main-window row tints (desaturated). The tray circle still uses STATUS_* (pure RGB).
-inline constexpr const char* ROW_OK_DARK       = "#6A9955";
-inline constexpr const char* ROW_WARNING_DARK  = "#C9A65A";
-inline constexpr const char* ROW_CRITICAL_DARK = "#C0645A";
+inline constexpr const char* ROW_OK_DARK       = "#7FB866";
+inline constexpr const char* ROW_WARNING_DARK  = "#E0BA63";
+inline constexpr const char* ROW_CRITICAL_DARK = "#D87064";
 inline constexpr const char* ROW_UNKNOWN_DARK  = "#3A3A3E";
 inline constexpr const char* ROW_TEXT_DARK     = "#1A1A1A";   // on the mid-tone OK/WARNING/CRITICAL rows
 inline constexpr const char* ROW_TEXT_DARK_UNKNOWN = "#D4D4D4";

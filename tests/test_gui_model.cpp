@@ -200,13 +200,13 @@ TEST_CASE("palette: exact status colours are pinned") {
     CHECK(eq(p::to_rgb(p::ROW_UNKNOWN), 228, 230, 234));
     CHECK(eq(p::to_rgb(p::ROW_TEXT), 0, 0, 0));
     // Dark-mode row tints (tray STATUS_* stay neon)
-    CHECK(std::string(p::ROW_OK_DARK) == "#6A9955");
-    CHECK(std::string(p::ROW_WARNING_DARK) == "#C9A65A");
-    CHECK(std::string(p::ROW_CRITICAL_DARK) == "#C0645A");
+    CHECK(std::string(p::ROW_OK_DARK) == "#7FB866");
+    CHECK(std::string(p::ROW_WARNING_DARK) == "#E0BA63");
+    CHECK(std::string(p::ROW_CRITICAL_DARK) == "#D87064");
     CHECK(std::string(p::ROW_UNKNOWN_DARK) == "#3A3A3E");
-    CHECK(eq(p::to_rgb(p::ROW_OK_DARK), 0x6A, 0x99, 0x55));
-    CHECK(eq(p::to_rgb(p::ROW_WARNING_DARK), 0xC9, 0xA6, 0x5A));
-    CHECK(eq(p::to_rgb(p::ROW_CRITICAL_DARK), 0xC0, 0x64, 0x5A));
+    CHECK(eq(p::to_rgb(p::ROW_OK_DARK), 0x7F, 0xB8, 0x66));
+    CHECK(eq(p::to_rgb(p::ROW_WARNING_DARK), 0xE0, 0xBA, 0x63));
+    CHECK(eq(p::to_rgb(p::ROW_CRITICAL_DARK), 0xD8, 0x70, 0x64));
     CHECK(eq(p::to_rgb(p::ROW_TEXT_DARK), 0x1A, 0x1A, 0x1A));
     CHECK(eq(p::to_rgb(p::ROW_TEXT_DARK_UNKNOWN), 0xD4, 0xD4, 0xD4));
     // GUI helpers go through the palette

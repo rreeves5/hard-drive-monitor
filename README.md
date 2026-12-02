@@ -175,6 +175,7 @@ details use `tests/fixtures/raid/sample`) on Linux/GTK under Xvfb, regenerated w
 - **Menu bar** (0.2.13): **File** (Scan Now, Options, Exit) and **Help > About Hard Drive Monitor** (name, version, by Richard Reeves, © 2026 Richard Reeves).
 - **Theme** (0.2.14): dark mode is the default, with **View > Dark / Light** and a Theme control in Options. The choice is saved in `config.toml` as `[gui] theme`.
 - **Dark colours** (0.2.15): dark-mode drive rows use subdued greens, ambers and reds (`#6A9955` / `#C9A65A` / `#C0645A`) on a soft `#1E1E1E` window with `#D4D4D4` text. Light mode is unchanged. The **tray status circle stays the original pure RGB** green / yellow / red (`#00FF00` / `#FFFF00` / `#FF0000`).
+- **Dark colours** (0.2.16): dark-mode rows a little brighter (`#7FB866` / `#E0BA63` / `#D87064`). Tray dots and light mode unchanged.
 - **Window:** one row per drive (Drive, Model, Size, Temp, Health), each tinted with its own status colour.
   RAID arrays get a **bold** row in the array's status colour with a ▼/▶ arrow (click it, double-click the row, or
   right-click > Collapse/Expand) and the state in the Health column ("Degraded", "Rebuilding 45.0%"); their
