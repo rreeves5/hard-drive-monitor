@@ -96,8 +96,8 @@ struct ThemePal {
 };
 static bool g_dark = true;
 static const ThemePal& tpal() {
-    static const ThemePal dark{wxColour(0x1b, 0x1c, 0x1f), wxColour(0x22, 0x23, 0x27),
-                               wxColour(0xe8, 0xea, 0xed), wxColour(0x9a, 0xa0, 0xa6)};
+    static const ThemePal dark{wxColour(0x1e, 0x1e, 0x1e), wxColour(0x25, 0x25, 0x26),
+                               wxColour(0xd4, 0xd4, 0xd4), wxColour(0x9a, 0x9a, 0x9a)};
     static const ThemePal light{wxColour(0xf1, 0xf3, 0xf5), wxColour(0xff, 0xff, 0xff),
                                 wxColour(0x1d, 0x1f, 0x23), wxColour(0x5f, 0x66, 0x70)};
     return g_dark ? dark : light;
@@ -535,8 +535,18 @@ public:
             const auto& r = rows_[i];
             list_->InsertItem(i, U(r.cells[0]));
             for (int c = 1; c < 5; ++c) list_->SetItem(i, c, U(r.cells[c]));
-            list_->SetItemBackgroundColour(i, C(g::row_tint(r.status)));
-            list_->SetItemTextColour(i, C(hdmon::palette::ROW_TEXT));
+            if (g_dark) {
+                const char* tint = hdmon::palette::ROW_UNKNOWN_DARK;
+                const char* text = hdmon::palette::ROW_TEXT_DARK_UNKNOWN;
+                if (r.status == "OK") { tint = hdmon::palette::ROW_OK_DARK; text = hdmon::palette::ROW_TEXT_DARK; }
+                else if (r.status == "WARNING") { tint = hdmon::palette::ROW_WARNING_DARK; text = hdmon::palette::ROW_TEXT_DARK; }
+                else if (r.status == "CRITICAL") { tint = hdmon::palette::ROW_CRITICAL_DARK; text = hdmon::palette::ROW_TEXT_DARK; }
+                list_->SetItemBackgroundColour(i, C(tint));
+                list_->SetItemTextColour(i, C(text));
+            } else {
+                list_->SetItemBackgroundColour(i, C(g::row_tint(r.status)));
+                list_->SetItemTextColour(i, C(hdmon::palette::ROW_TEXT));
+            }
             if (r.bold) list_->SetItemFont(i, bold);
         }
         if (keep >= 0 && keep < list_->GetItemCount()) list_->SetItemState(keep, wxLIST_STATE_SELECTED, wxLIST_STATE_SELECTED);
