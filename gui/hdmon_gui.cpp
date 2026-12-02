@@ -1,6 +1,6 @@
 // Hard Drive Monitor desktop app (hdmon-gui): C++/wxWidgets port of the VB.NET DiskMonitor tray app.
 // Tray: app icon inside a status circle (worst drive's colour), both with a black stroke; drive list,
-// Details, Options (incl. Updates), About,
+// Details, Options (incl. Updates), Help > About (main window menu bar + tray),
 // danger alerts. Scanning, scoring, history, alerts, config and updates all come from hdmon_core.
 // hdmon headers first: <windows.h> (pulled in by wx) defines `interface`, a Drive field name.
 #include "alerts.hpp"
@@ -175,6 +175,7 @@ public:
         title->SetFont(wxFontInfo(14).Bold());
         head->Add(title, 0, wxALIGN_CENTER_VERTICAL);
         top->Add(head, 0, wxALL, FromDIP(16));
+        top->Add(new wxStaticText(this, wxID_ANY, U("by Richard Reeves")), 0, wxLEFT | wxRIGHT, FromDIP(18));
         top->Add(new wxStaticText(this, wxID_ANY, U("\u00A9 2026 Richard Reeves")), 0, wxLEFT | wxRIGHT, FromDIP(18));
         top->Add(new wxStaticText(this, wxID_ANY,
                                   "SMART drive health for Windows, macOS and Linux.\n"
@@ -429,6 +430,7 @@ public:
             PopupMenu(&m);
         });
         Bind(wxEVT_CLOSE_WINDOW, &MainFrame::OnClose, this);
+        BuildMenu();
     }
 
     void ShowScan(const std::vector<Result>& results, const std::vector<RaidArray>& arrays, bool have, bool scanning,
@@ -514,6 +516,7 @@ private:
     std::vector<g::DisplayRow> rows_;
     std::set<std::string> collapsed_;
     void OnClose(wxCloseEvent&);
+    void BuildMenu();
 };
 
 // ------------------------------------------------------------------ tray
@@ -636,6 +639,25 @@ void MainFrame::ShowDetails() {
     DetailsDialog dlg(this, results_[r.result]);
     dlg.ShowModal();
 }
+// Menu bar: File (Scan Now, Options, Exit) and Help > About (the tray menu keeps its own About item).
+void MainFrame::BuildMenu() {
+    auto* file = new wxMenu;
+    file->Append(wxID_REFRESH, "&Scan Now\tF5");
+    file->Append(wxID_PREFERENCES, "&Options");
+    file->AppendSeparator();
+    file->Append(wxID_EXIT, "E&xit");
+    auto* help = new wxMenu;
+    help->Append(wxID_ABOUT, "&About Hard Drive Monitor");
+    auto* bar = new wxMenuBar;
+    bar->Append(file, "&File");
+    bar->Append(help, "&Help");
+    SetMenuBar(bar);
+    Bind(wxEVT_MENU, [](wxCommandEvent&) { wxGetApp().CallAfter([] { wxGetApp().ScanNow(); }); }, wxID_REFRESH);
+    Bind(wxEVT_MENU, [](wxCommandEvent&) { wxGetApp().CallAfter([] { wxGetApp().ShowOptions(); }); }, wxID_PREFERENCES);
+    Bind(wxEVT_MENU, [](wxCommandEvent&) { wxGetApp().CallAfter([] { wxGetApp().ShowAbout(); }); }, wxID_ABOUT);
+    Bind(wxEVT_MENU, [](wxCommandEvent&) { wxGetApp().CallAfter([] { wxGetApp().ExitApp(); }); }, wxID_EXIT);
+}
+
 void MainFrame::OnClose(wxCloseEvent& e) {
     // Like the VB app: closing the window leaves the tray icon running. Without a tray, closing quits.
     if (wxTaskBarIcon::IsAvailable() && e.CanVeto()) { Hide(); e.Veto(); return; }
