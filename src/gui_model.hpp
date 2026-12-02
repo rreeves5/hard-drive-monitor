@@ -76,9 +76,10 @@ struct GuiSettings {
     bool auto_check = false;     // [update] auto_check
     int warn_drop_percent = 10;
     bool critical_only = false;  // [alerts] min_level = "critical"  // [alerts] warn_drop_percent (1..99)
+    std::string theme = "dark";  // [gui] theme: "dark" (default) or "light"
 };
 GuiSettings load_gui_settings(const json& cfg);
-// Writes the four keys back with set_config_value (keeps the rest of the file).
+// Writes the settings back with set_config_value (keeps the rest of the file).
 bool save_gui_settings(const std::string& config_path, const GuiSettings& s, std::string* err);
 
 // Column widths that add up to exactly `avail` (the list's client width without the vertical scrollbar).

@@ -173,6 +173,7 @@ details use `tests/fixtures/raid/sample`) on Linux/GTK under Xvfb, regenerated w
   drive (letter, mount point or device) with its health %. Right-click (on macOS, click) for **Open, Scan Now,
   Options, About, Exit**. Double-click opens the window.
 - **Menu bar** (0.2.13): **File** (Scan Now, Options, Exit) and **Help > About Hard Drive Monitor** (name, version, by Richard Reeves, © 2026 Richard Reeves).
+- **Theme** (0.2.14): dark mode is the default, with **View > Dark / Light** and a Theme control in Options. The choice is saved in `config.toml` as `[gui] theme`.
 - **Window:** one row per drive (Drive, Model, Size, Temp, Health), each tinted with its own status colour.
   RAID arrays get a **bold** row in the array's status colour with a ▼/▶ arrow (click it, double-click the row, or
   right-click > Collapse/Expand) and the state in the Health column ("Degraded", "Rebuilding 45.0%"); their

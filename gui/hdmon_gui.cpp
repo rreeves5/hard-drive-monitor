@@ -43,6 +43,9 @@
 
 
 #include "app_icon_png.h"
+#ifdef __WXGTK__
+#include <gtk/gtk.h>
+#endif
 
 using namespace hdmon;
 namespace g = hdmon::gui;
@@ -86,6 +89,68 @@ static wxIcon app_icon() {
     return ic;
 #endif
 }
+
+// Dark is the default. View > Dark / Light (and Options > Theme) persist [gui] theme in config.toml.
+struct ThemePal {
+    wxColour bg, panel, text, muted;
+};
+static bool g_dark = true;
+static const ThemePal& tpal() {
+    static const ThemePal dark{wxColour(0x1b, 0x1c, 0x1f), wxColour(0x22, 0x23, 0x27),
+                               wxColour(0xe8, 0xea, 0xed), wxColour(0x9a, 0xa0, 0xa6)};
+    static const ThemePal light{wxColour(0xf1, 0xf3, 0xf5), wxColour(0xff, 0xff, 0xff),
+                                wxColour(0x1d, 0x1f, 0x23), wxColour(0x5f, 0x66, 0x70)};
+    return g_dark ? dark : light;
+}
+static void set_dark(bool on) {
+    g_dark = on;
+#ifdef __WXGTK__
+    if (GtkSettings* st = gtk_settings_get_default())
+        g_object_set(st, "gtk-application-prefer-dark-theme", on ? TRUE : FALSE, nullptr);
+#endif
+}
+
+#ifdef __WXMSW__
+static void titlebar_dark(wxWindow* w, bool dark) {
+    HWND h = reinterpret_cast<HWND>(w->GetHandle());
+    if (!h) return;
+    using Fn = HRESULT(WINAPI*)(HWND, DWORD, LPCVOID, DWORD);
+    static Fn fn = nullptr;
+    static bool tried = false;
+    if (!tried) {
+        tried = true;
+        if (HMODULE m = LoadLibraryW(L"dwmapi.dll"))
+            fn = reinterpret_cast<Fn>(GetProcAddress(m, "DwmSetWindowAttribute"));
+    }
+    if (!fn) return;
+    BOOL v = dark ? TRUE : FALSE;
+    fn(h, 20, &v, sizeof v);   // DWMWA_USE_IMMERSIVE_DARK_MODE (Win 11 / 10 20H1+)
+    fn(h, 19, &v, sizeof v);   // older pre-release value
+}
+#endif
+
+static void apply_theme(wxWindow* w) {
+    if (!w) return;
+    const ThemePal& p = tpal();
+    if (dynamic_cast<wxTextCtrl*>(w) || dynamic_cast<wxListCtrl*>(w) || dynamic_cast<wxNotebook*>(w)) {
+        w->SetBackgroundColour(p.panel);
+        w->SetForegroundColour(p.text);
+    } else if (dynamic_cast<wxStaticText*>(w) || dynamic_cast<wxCheckBox*>(w) || dynamic_cast<wxRadioButton*>(w) ||
+               dynamic_cast<wxChoice*>(w) || dynamic_cast<wxSpinCtrl*>(w) || dynamic_cast<wxButton*>(w) ||
+               dynamic_cast<wxHyperlinkCtrl*>(w)) {
+        w->SetForegroundColour(p.text);
+        if (dynamic_cast<wxStaticText*>(w)) w->SetBackgroundColour(p.bg);
+    } else {
+        w->SetBackgroundColour(p.bg);
+        w->SetForegroundColour(p.text);
+    }
+#ifdef __WXMSW__
+    if (dynamic_cast<wxTopLevelWindow*>(w)) titlebar_dark(w, g_dark);
+#endif
+    for (wxWindow* c : w->GetChildren()) apply_theme(c);
+    w->Refresh();
+}
+
 
 struct ScanOutcome {
     std::vector<Result> results;
@@ -154,6 +219,7 @@ public:
         SetSizerAndFit(top);
         SetSize(FromDIP(wxSize(740, 500)));
         CentreOnScreen();
+        apply_theme(this);
     }
 };
 
@@ -203,6 +269,7 @@ public:
         top->Add(ok, 0, wxALIGN_RIGHT | wxALL, FromDIP(12));
         SetSizerAndFit(top);
         CentreOnScreen();
+        apply_theme(this);
     }
 };
 
@@ -245,6 +312,7 @@ public:
         Bind(wxEVT_BUTTON, [this](wxCommandEvent&) { Destroy(); }, wxID_OK);
         Bind(wxEVT_CLOSE_WINDOW, [this](wxCloseEvent&) { Destroy(); });
         CentreOnScreen();
+        apply_theme(this);
     }
 };
 
@@ -297,8 +365,15 @@ public:
         auto* note = new wxStaticText(bp, wxID_ANY,
                                       "Off by default; it only notifies. Updates are installed only when you\n"
                                       "click Check now, and are checked with SHA-256 first.");
-        note->SetForegroundColour(wxSystemSettings::GetColour(wxSYS_COLOUR_GRAYTEXT));
         box->Add(note, 0, wxLEFT | wxRIGHT | wxBOTTOM, FromDIP(6));
+        auto* th = new wxBoxSizer(wxHORIZONTAL);
+        th->Add(new wxStaticText(this, wxID_ANY, "Theme:"), 0, wxALIGN_CENTER_VERTICAL | wxRIGHT, FromDIP(8));
+        theme_ = new wxChoice(this, wxID_ANY);
+        theme_->Append("Dark");
+        theme_->Append("Light");
+        theme_->SetSelection(s.theme == "light" ? 1 : 0);
+        th->Add(theme_, 0, wxALIGN_CENTER_VERTICAL);
+        top->Add(th, 0, wxLEFT | wxRIGHT | wxTOP, pad);
         top->Add(box, 0, wxEXPAND | wxLEFT | wxRIGHT | wxTOP, pad);
         now->Bind(wxEVT_BUTTON, [this](wxCommandEvent&) { CheckNow(); });
 
@@ -311,6 +386,8 @@ public:
         top->Add(btns, 0, wxALIGN_RIGHT | wxALL, pad);
         SetSizerAndFit(top);
         CentreOnScreen();
+        apply_theme(this);
+        note->SetForegroundColour(tpal().muted);
     }
 
     bool RunAtStart() const { return run_->GetValue(); }
@@ -321,6 +398,7 @@ public:
         s.warn_drop_percent = drop_->GetValue();
         s.scan_interval_minutes = interval_->GetValue();
         s.auto_check = check_->GetValue();
+        s.theme = theme_->GetSelection() == 1 ? "light" : "dark";
         return s;
     }
 
@@ -328,7 +406,7 @@ private:
     wxCheckBox *run_, *alert_, *check_;
     wxSpinCtrl* interval_;
     wxSpinCtrl* drop_;
-    wxChoice* level_;
+    wxChoice *level_, *theme_;
     wxStaticText* status_;
 
     void SetStatus(const std::string& t) {
@@ -431,6 +509,7 @@ public:
         });
         Bind(wxEVT_CLOSE_WINDOW, &MainFrame::OnClose, this);
         BuildMenu();
+        ApplyTheme();
     }
 
     void ShowScan(const std::vector<Result>& results, const std::vector<RaidArray>& arrays, bool have, bool scanning,
@@ -508,6 +587,8 @@ public:
         if (list_->GetItemCount() > 0) list_->SetItemState(0, wxLIST_STATE_SELECTED | wxLIST_STATE_FOCUSED, wxLIST_STATE_SELECTED | wxLIST_STATE_FOCUSED);
     }
     void ShowDetails();
+    void ApplyTheme();
+    void SyncThemeMenu();
 
 private:
     wxListCtrl* list_;
@@ -520,7 +601,8 @@ private:
 };
 
 // ------------------------------------------------------------------ tray
-enum { ID_OPEN = wxID_HIGHEST + 1, ID_SCAN, ID_OPTIONS, ID_ABOUT, ID_SILENCE, ID_EXIT };
+enum { ID_OPEN = wxID_HIGHEST + 1, ID_SCAN, ID_OPTIONS, ID_ABOUT, ID_SILENCE, ID_EXIT,
+       ID_THEME_DARK = wxID_HIGHEST + 30, ID_THEME_LIGHT };
 class TrayIcon : public wxTaskBarIcon {
 public:
     TrayIcon();
@@ -544,6 +626,7 @@ public:
     void ShowAbout();
     void ScanNow();
     void ExitApp();
+    void ChooseTheme(const std::string& theme);
     void SetSilenced(bool on) {   // alert window checkbox + tray menu item
         hdmon::set_silenced(on);
         Refresh();
@@ -646,16 +729,36 @@ void MainFrame::BuildMenu() {
     file->Append(wxID_PREFERENCES, "&Options");
     file->AppendSeparator();
     file->Append(wxID_EXIT, "E&xit");
+    auto* view = new wxMenu;
+    view->AppendRadioItem(ID_THEME_DARK, "&Dark");
+    view->AppendRadioItem(ID_THEME_LIGHT, "&Light");
     auto* help = new wxMenu;
     help->Append(wxID_ABOUT, "&About Hard Drive Monitor");
     auto* bar = new wxMenuBar;
     bar->Append(file, "&File");
+    bar->Append(view, "&View");
     bar->Append(help, "&Help");
     SetMenuBar(bar);
     Bind(wxEVT_MENU, [](wxCommandEvent&) { wxGetApp().CallAfter([] { wxGetApp().ScanNow(); }); }, wxID_REFRESH);
     Bind(wxEVT_MENU, [](wxCommandEvent&) { wxGetApp().CallAfter([] { wxGetApp().ShowOptions(); }); }, wxID_PREFERENCES);
     Bind(wxEVT_MENU, [](wxCommandEvent&) { wxGetApp().CallAfter([] { wxGetApp().ShowAbout(); }); }, wxID_ABOUT);
     Bind(wxEVT_MENU, [](wxCommandEvent&) { wxGetApp().CallAfter([] { wxGetApp().ExitApp(); }); }, wxID_EXIT);
+    Bind(wxEVT_MENU, [](wxCommandEvent&) { wxGetApp().CallAfter([] { wxGetApp().ChooseTheme("dark"); }); }, ID_THEME_DARK);
+    Bind(wxEVT_MENU, [](wxCommandEvent&) { wxGetApp().CallAfter([] { wxGetApp().ChooseTheme("light"); }); }, ID_THEME_LIGHT);
+    SyncThemeMenu();
+}
+
+void MainFrame::SyncThemeMenu() {
+    if (wxMenuBar* b = GetMenuBar()) {
+        if (wxMenuItem* d = b->FindItem(ID_THEME_DARK)) d->Check(g_dark);
+        if (wxMenuItem* l = b->FindItem(ID_THEME_LIGHT)) l->Check(!g_dark);
+    }
+}
+
+void MainFrame::ApplyTheme() {
+    apply_theme(this);
+    SyncThemeMenu();
+    Fill();
 }
 
 void MainFrame::OnClose(wxCloseEvent& e) {
@@ -732,6 +835,7 @@ bool HdmonApp::OnInit() {
     cleanup_old_binaries();   // Windows: hdmon-gui.old.exe from a previous update
     SetExitOnFrameDelete(false);
     settings_ = g::load_gui_settings(Config());
+    set_dark(settings_.theme != "light");
 
     // Update notices (opt-in [update] auto_check) go through the tray instead of notify-send.
     update_hooks().notify = [this](const std::string& t, const std::string& b) {
@@ -814,6 +918,8 @@ void HdmonApp::ShowOptions() {
     if (!g::save_gui_settings(config_, res, &err))
         wxMessageBox(U("Could not save the options:\n" + err), "Options", wxOK | wxICON_WARNING, Owner());
     settings_ = res;
+    set_dark(settings_.theme != "light");
+    if (frame_) frame_->ApplyTheme();
     ApplyTimer();
 }
 
@@ -825,6 +931,14 @@ void HdmonApp::ShowAbout() {
         dlg.ShowModal();
     }
     dialog_open_ = false;
+}
+
+void HdmonApp::ChooseTheme(const std::string& theme) {
+    settings_.theme = theme == "light" ? "light" : "dark";
+    std::string err;
+    g::save_gui_settings(config_, settings_, &err);
+    set_dark(settings_.theme != "light");
+    if (frame_) frame_->ApplyTheme();
 }
 
 void HdmonApp::Notify(const std::string& title, const std::string& body, bool error) {

@@ -95,19 +95,28 @@ TEST_CASE("GUI settings: defaults, clamping, save keeps updates off unless chose
     CHECK(d.alert_on_danger);
     CHECK(d.scan_interval_minutes == 60);
     CHECK_FALSE(d.auto_check);
+    CHECK(d.theme == "dark");
     th::TempDir tmp;
     std::string p = tmp.file("c.toml");
     write_file(p, "[gui]\nscan_interval_minutes = 99999\nalert_on_danger = false\n");
     g::GuiSettings s = g::load_gui_settings(load_config(p));
     CHECK(s.scan_interval_minutes == 1440);
     CHECK_FALSE(s.alert_on_danger);
+    CHECK(s.theme == "dark");   // missing key stays on the dark default
     s.scan_interval_minutes = 15;
     s.auto_check = true;
+    s.theme = "light";
     REQUIRE(g::save_gui_settings(p, s, nullptr));
     json c = load_config(p);
     CHECK(c["gui"]["scan_interval_minutes"] == 15);
+    CHECK(c["gui"]["theme"] == "light");
     CHECK(c["update"]["auto_check"] == true);
     CHECK_FALSE(c["update"].contains("auto_install"));
+    CHECK(g::load_gui_settings(load_config(p)).theme == "light");
+    write_file(tmp.file("light.toml"), "[gui]\ntheme = \"light\"\n");
+    CHECK(g::load_gui_settings(load_config(tmp.file("light.toml"))).theme == "light");
+    write_file(tmp.file("junk.toml"), "[gui]\ntheme = \"sepia\"\n");
+    CHECK(g::load_gui_settings(load_config(tmp.file("junk.toml"))).theme == "dark");
 }
 
 TEST_CASE("autostart files") {

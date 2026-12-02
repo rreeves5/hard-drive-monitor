@@ -99,6 +99,11 @@ nvme_temp_crit = 80
 [ignore]
 devices = []
 
+[gui]
+# Desktop app (hdmon-gui) only. "dark" is the default; "light" is the other option. The choice is
+# kept here when you switch View > Dark / Light or change Theme in Options.
+theme = "dark"
+
 [update]
 # Self-update from GitHub releases (github.com/rreeves5/hard-drive-monitor). OFF by default.
 # `hdmon update --check` / `hdmon update` always work by hand, whatever these say.
@@ -127,6 +132,7 @@ json default_config() {
     c["thresholds"] = {{"hdd_temp_warn", 50}, {"hdd_temp_crit", 55}, {"ssd_temp_warn", 60},
                        {"ssd_temp_crit", 70}, {"nvme_temp_warn", 70}, {"nvme_temp_crit", 80}};
     c["ignore"] = {{"devices", json::array()}};
+    c["gui"] = {{"theme", "dark"}, {"alert_on_danger", true}, {"scan_interval_minutes", 60}};
     c["update"] = {{"auto_check", false}};   // opt-in only, notify only
     return c;
 }
