@@ -1,4 +1,6 @@
-name: CI
+# Automatic CI builds Windows + Linux only. macOS (Apple) builds live in
+# .github/workflows/apple.yml and run only when started by hand (workflow_dispatch).
+name: CI (Windows + Linux)
 
 on:
   push:
@@ -28,11 +30,6 @@ jobs:
             artifact: hdmon-linux-x86_64
             binary: build/hdmon
             cmake_args: -DHDMON_STATIC=ON
-          - name: macos-universal
-            os: macos-latest
-            artifact: hdmon-macos-universal
-            binary: build/hdmon
-            cmake_args: '"-DCMAKE_OSX_ARCHITECTURES=arm64;x86_64" -DCMAKE_OSX_DEPLOYMENT_TARGET=10.15'
           - name: windows-x86_64
             os: windows-latest
             artifact: hdmon-windows-x86_64.exe
@@ -97,27 +94,13 @@ jobs:
         continue-on-error: true
         run: build/Release/hdmon.exe alert-test
 
-      - name: macOS - launchd via ServiceManagement (informational)
-        if: runner.os == 'macOS'
-        continue-on-error: true
-        run: |
-          build/hdmon install-service | tee svc.log
-          grep -E "SMJobSubmit|launchctl" svc.log
-          launchctl print gui/$(id -u)/com.hard-drive-monitor.check | head -8 || true
-          build/hdmon uninstall-service
-          build/hdmon alert-test || true
-
       - name: Linux - check the binary is static
         if: runner.os == 'Linux'
         run: |
           file build/hdmon
           ! ldd build/hdmon
 
-      - name: macOS - check both architectures
-        if: runner.os == 'macOS'
-        run: lipo -info build/hdmon
-
-      - name: Installer smoke test (Linux/macOS)
+      - name: Installer smoke test (Linux)
         if: runner.os != 'Windows'
         shell: bash
         run: |
@@ -165,9 +148,6 @@ jobs:
           - name: linux-x86_64
             os: ubuntu-latest
             cmake_args: ""
-          - name: macos-universal
-            os: macos-latest
-            cmake_args: '"-DCMAKE_OSX_ARCHITECTURES=arm64;x86_64" -DCMAKE_OSX_DEPLOYMENT_TARGET=10.15'
           - name: windows-x86_64
             os: windows-latest
             cmake_args: -A x64
@@ -195,11 +175,6 @@ jobs:
               build/hdmon-gui --version
               file build/hdmon-gui
               cp build/hdmon-gui release/hdmon-gui-linux-x86_64 ;;
-            macOS)
-              app="build/Hard Drive Monitor.app"
-              "$app/Contents/MacOS/Hard Drive Monitor" --version
-              lipo -info "$app/Contents/MacOS/Hard Drive Monitor"
-              ditto -c -k --keepParent "$app" release/Hard-Drive-Monitor-macos.zip ;;
             Windows)
               ls -la build/Release/hdmon-gui.exe
               cp build/Release/hdmon-gui.exe release/hdmon-gui-windows-x86_64.exe ;;

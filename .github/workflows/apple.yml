@@ -1,0 +1,117 @@
+# Apple builds (macOS now, iOS later) are LAST priority and run only when started by hand.
+# They are not triggered by pushes or tags, so Windows/Linux CI and releases never wait on them.
+# Optionally attach the macOS assets to an existing release tag (input release_tag).
+name: Apple builds (manual)
+
+on:
+  workflow_dispatch:
+    inputs:
+      release_tag:
+        description: "Existing release tag to attach the macOS assets to (blank = artifacts only)"
+        required: false
+        default: ""
+
+permissions:
+  contents: write
+
+jobs:
+  cli:
+    name: hdmon CLI + tests (macos-universal)
+    runs-on: macos-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Configure
+        run: cmake -S . -B build -DCMAKE_BUILD_TYPE=Release "-DCMAKE_OSX_ARCHITECTURES=arm64;x86_64" -DCMAKE_OSX_DEPLOYMENT_TARGET=10.15
+
+      - name: Build
+        run: cmake --build build --config Release --parallel
+
+      - name: Test
+        run: ctest --test-dir build -C Release --output-on-failure
+
+      - name: Smoke test the CLI on the synthetic fixtures
+        run: |
+          build/hdmon --version
+          build/hdmon status --from-json tests/fixtures --color never
+          set +e
+          build/hdmon check --from-json tests/fixtures --no-alert --no-record --quiet
+          rc=$?
+          set -e
+          test "$rc" = 2   # worst fixture is CRITICAL
+          build/hdmon install-service --dry-run --json
+          build/hdmon update --help
+
+      - name: macOS - launchd via ServiceManagement (informational)
+        continue-on-error: true
+        run: |
+          build/hdmon install-service | tee svc.log
+          grep -E "SMJobSubmit|launchctl" svc.log
+          launchctl print gui/$(id -u)/com.hard-drive-monitor.check | head -8 || true
+          build/hdmon uninstall-service
+          build/hdmon alert-test || true
+
+      - name: macOS - check both architectures
+        run: lipo -info build/hdmon
+
+      - name: Installer smoke test (macOS)
+        run: |
+          mkdir -p dist && cp build/hdmon dist/hdmon-macos-universal
+          export HOME="$(mktemp -d)"
+          ./install.sh --no-service --no-sudoers
+          bash -lc 'hdmon --version'
+          ./uninstall.sh --purge
+
+      - name: Stage release files
+        run: mkdir -p release && cp build/hdmon release/hdmon-macos-universal
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: cli-macos-universal
+          path: release/*
+          if-no-files-found: error
+
+  gui:
+    name: hdmon-gui (macos-universal)
+    runs-on: macos-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Configure (wxWidgets fetched and linked statically)
+        run: cmake -S . -B build -DCMAKE_BUILD_TYPE=Release -DHDMON_BUILD_GUI=ON -DHDMON_WX_FETCH=ON -DHDMON_BUILD_TESTS=OFF "-DCMAKE_OSX_ARCHITECTURES=arm64;x86_64" -DCMAKE_OSX_DEPLOYMENT_TARGET=10.15
+
+      - name: Build hdmon-gui
+        run: cmake --build build --config Release --parallel 4 --target hdmon-gui
+
+      - name: Stage + smoke test
+        run: |
+          mkdir -p release
+          app="build/Hard Drive Monitor.app"
+          "$app/Contents/MacOS/Hard Drive Monitor" --version
+          lipo -info "$app/Contents/MacOS/Hard Drive Monitor"
+          ditto -c -k --keepParent "$app" release/Hard-Drive-Monitor-macos.zip
+          ls -la release
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: gui-macos-universal
+          path: release/*
+          if-no-files-found: error
+
+  attach:
+    name: Attach macOS assets to release
+    needs: [cli, gui]
+    if: ${{ inputs.release_tag != '' }}
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: "*-macos-universal"
+          path: assets
+          merge-multiple: true
+      - name: Upload to release ${{ inputs.release_tag }}
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          ls -la assets
+          gh release upload "${{ inputs.release_tag }}" assets/* --clobber -R "$GITHUB_REPOSITORY"
