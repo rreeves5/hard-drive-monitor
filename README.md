@@ -168,7 +168,7 @@ behaviour on Windows, macOS and Linux. The `hdmon` command is unchanged; the app
 *Screenshots use the synthetic test drives (`hdmon-gui --from-json tests/fixtures`; the main window and RAID
 details use `tests/fixtures/raid/sample`) on Linux/GTK under Xvfb, regenerated with `tools/gui_screenshots.sh`. The Windows one is the cross-compiled exe running under Wine.*
 
-- **Tray icon** (0.2.18): the photographic hard-drive icon with a status disc in its top-left corner, in the colour of the **worst** drive. The art is
+- **Tray icon** (0.2.18): the photographic hard-drive icon with a normal-size status disc in its top-left corner, in the colour of the **worst** drive. The art is
   pre-rendered with a transparent background (true alpha channel, so it reads on dark and light taskbars) at 16, 20, 24, 32 and 48 px and embedded
   (`gui/res/tray/*.png` -> `src/tray_icons.h` via `python3 tools/gen_icon_headers.py`). Green = OK, yellow = WARNING, red =
   CRITICAL, gray = no data/no SMART. Statuses come from the same scoring as `hdmon status`. Hover to see each

@@ -1,4 +1,4 @@
-// Tray icon: pre-rendered drive bitmaps with a pure RGB status disc in the top-left corner.
+// Tray icon: pre-rendered drive bitmaps (the approved icon art) with a pure RGB status disc in the top-left corner.
 #include "doctest.h"
 #include "palette.hpp"
 #include "tray_icon.hpp"
@@ -30,8 +30,10 @@ std::vector<std::uint8_t> render(int size, const char* hex) {
     return buf;
 }
 
-// The disc centre is at ~31% of the icon width/height, inside the top-left corner.
-int disc_centre(int size) { return size * 15 / 48; }
+// A pixel well inside the status disc (the disc sits in the top-left corner of the art), per embedded size.
+// Sizes that are not embedded fall back to the scaled position from the closest one.
+int disc_x(int size) { return size == 16 ? 2 : size == 20 ? 4 : size == 24 ? 5 : size == 32 ? 6 : size == 48 ? 9 : size * 6 / 32; }
+int disc_y(int size) { return size == 16 ? 4 : size == 20 ? 5 : size == 24 ? 6 : size == 32 ? 9 : size == 48 ? 13 : size * 9 / 32; }
 
 }  // namespace
 
@@ -85,8 +87,7 @@ TEST_CASE("tray: status disc in the top-left is exactly the palette colour and o
             INFO("status=" << c.name);
             const auto buf = render(size, c.hex);
             const p::Rgb want = p::to_rgb(c.hex);
-            const int ctr = disc_centre(size);
-            const std::uint8_t* d = pix(buf, size, ctr, ctr);
+            const std::uint8_t* d = pix(buf, size, disc_x(size), disc_y(size));
             CHECK(d[0] == want.r);
             CHECK(d[1] == want.g);
             CHECK(d[2] == want.b);
@@ -96,12 +97,12 @@ TEST_CASE("tray: status disc in the top-left is exactly the palette colour and o
 }
 
 TEST_CASE("tray: green / yellow / red discs are pure RGB (no tinting)") {
-    const int ctr = disc_centre(32);
+    const int cx = disc_x(32), cy = disc_y(32);
     auto px = [&](const char* hex) { return render(32, hex); };
     const auto g = px(p::STATUS_OK), y = px(p::STATUS_WARNING), r = px(p::STATUS_CRITICAL);
-    CHECK(pix(g, 32, ctr, ctr)[0] == 0);   CHECK(pix(g, 32, ctr, ctr)[1] == 255); CHECK(pix(g, 32, ctr, ctr)[2] == 0);
-    CHECK(pix(y, 32, ctr, ctr)[0] == 255); CHECK(pix(y, 32, ctr, ctr)[1] == 255); CHECK(pix(y, 32, ctr, ctr)[2] == 0);
-    CHECK(pix(r, 32, ctr, ctr)[0] == 255); CHECK(pix(r, 32, ctr, ctr)[1] == 0);   CHECK(pix(r, 32, ctr, ctr)[2] == 0);
+    CHECK(pix(g, 32, cx, cy)[0] == 0);   CHECK(pix(g, 32, cx, cy)[1] == 255); CHECK(pix(g, 32, cx, cy)[2] == 0);
+    CHECK(pix(y, 32, cx, cy)[0] == 255); CHECK(pix(y, 32, cx, cy)[1] == 255); CHECK(pix(y, 32, cx, cy)[2] == 0);
+    CHECK(pix(r, 32, cx, cy)[0] == 255); CHECK(pix(r, 32, cx, cy)[1] == 0);   CHECK(pix(r, 32, cx, cy)[2] == 0);
 }
 
 TEST_CASE("tray: true alpha channel (transparent corner, opaque drive, partial edges)") {
@@ -126,7 +127,7 @@ TEST_CASE("tray: statuses differ only around the top-left disc, the drive is nev
         INFO("size=" << size);
         const auto g = render(size, p::STATUS_OK);
         const auto r = render(size, p::STATUS_CRITICAL);
-        const int limit = size * 3 / 4;   // the disc and its outline end before 63% of the width
+        const int limit = size * 3 / 4;   // the disc and its outline end before 57% of the width
         int differing = 0;
         for (int y = 0; y < size; ++y)
             for (int x = 0; x < size; ++x)
@@ -144,8 +145,7 @@ TEST_CASE("tray: statuses differ only around the top-left disc, the drive is nev
 TEST_CASE("tray: other sizes are resampled from the closest bitmap and keep the disc colour") {
     const int size = 28;   // between 24 and 32 -> resampled from 32
     const auto buf = render(size, p::STATUS_CRITICAL);
-    const int ctr = disc_centre(size);
-    const std::uint8_t* d = pix(buf, size, ctr, ctr);
+    const std::uint8_t* d = pix(buf, size, disc_x(size), disc_y(size));
     CHECK(d[0] == 255);
     CHECK(d[1] == 0);
     CHECK(d[2] == 0);
