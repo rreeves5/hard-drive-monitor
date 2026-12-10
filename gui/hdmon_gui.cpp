@@ -65,7 +65,7 @@ static wxColour C(const std::string& hex) {
     return wxColour(c.r, c.g, c.b);
 }
 
-// App icon centred inside a status circle, both with a black stroke. Colour is the exact palette RGB.
+// Tray bitmap: the app icon with a status disc in the top-left corner (pre-rendered, pure palette RGB).
 static wxBitmap tray_bitmap(const std::string& hex) {
     const int size = hdmon::palette::ICON_SIZE;
     std::vector<unsigned char> px(static_cast<size_t>(size) * size * 4);

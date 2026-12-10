@@ -192,12 +192,8 @@ TEST_CASE("palette: exact status colours are pinned") {
     // GUI helpers go through the palette
     CHECK(g::status_color("CRITICAL") == p::STATUS_CRITICAL);
     CHECK(g::status_color("") == p::STATUS_UNKNOWN);
-    // Tray icon geometry (28 px fill circle, 2 px black stroke, app icon inside, 32 px)
+    // Tray icon size requested by the app
     CHECK(p::ICON_SIZE == 32);
-    CHECK(p::STROKE_W == 2);
-    CHECK(p::CIRCLE_X == 2);
-    CHECK(p::CIRCLE_Y == 2);
-    CHECK(p::CIRCLE_D == 28);
 }
 
 TEST_CASE("theme: SuperPing dark and light palettes are pinned") {

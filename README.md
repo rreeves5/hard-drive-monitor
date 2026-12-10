@@ -168,7 +168,9 @@ behaviour on Windows, macOS and Linux. The `hdmon` command is unchanged; the app
 *Screenshots use the synthetic test drives (`hdmon-gui --from-json tests/fixtures`; the main window and RAID
 details use `tests/fixtures/raid/sample`) on Linux/GTK under Xvfb, regenerated with `tools/gui_screenshots.sh`. The Windows one is the cross-compiled exe running under Wine.*
 
-- **Tray icon** (0.2.12): the app icon inside a circle in the colour of the **worst** drive, both with a black stroke. Green = OK, yellow = WARNING, red =
+- **Tray icon** (0.2.18): the photographic hard-drive icon with a status disc in its top-left corner, in the colour of the **worst** drive. The art is
+  pre-rendered with a transparent background (true alpha channel, so it reads on dark and light taskbars) at 16, 20, 24, 32 and 48 px and embedded
+  (`gui/res/tray/*.png` -> `src/tray_icons.h` via `python3 tools/gen_icon_headers.py`). Green = OK, yellow = WARNING, red =
   CRITICAL, gray = no data/no SMART. Statuses come from the same scoring as `hdmon status`. Hover to see each
   drive (letter, mount point or device) with its health %. Right-click (on macOS, click) for **Open, Scan Now,
   Options, About, Exit**. Double-click opens the window.
@@ -177,6 +179,7 @@ details use `tests/fixtures/raid/sample`) on Linux/GTK under Xvfb, regenerated w
 - **Dark colours** (0.2.15): dark-mode drive rows use subdued greens, ambers and reds (`#6A9955` / `#C9A65A` / `#C0645A`) on a soft `#1E1E1E` window with `#D4D4D4` text. Light mode is unchanged. The **tray status circle stays the original pure RGB** green / yellow / red (`#00FF00` / `#FFFF00` / `#FF0000`).
 - **Dark colours** (0.2.16): dark-mode rows a little brighter (`#7FB866` / `#E0BA63` / `#D87064`). Tray dots and light mode unchanged.
 - **SuperPing look** (0.2.17): both themes use SuperPing's palette (dark: window `#1B1C1F`, cards `#222327`, text `#E8EAED`; light: window `#F1F3F5`, cards `#FFFFFF`, text `#1D1F23`). The drive list sits in a rounded card with a muted uppercase header; rows alternate card / stripe, a coloured ● dot sits before each drive, and the row text takes the status colour (OK green, warning amber, no SMART data gray). Critical rows are tinted red (`#482227` dark / `#FBE1E1` light). Flat blue OK buttons, Enter = OK, Esc = cancel. Built on wxWidgets 3.3, so on Windows the title bar, menus, scrollbars and the **tray right-click menu follow Dark / Light** too. The tray status circle keeps the pure RGB green / yellow / red.
+- **Icons** (0.2.18): one icon set with a transparent background and a true alpha channel is used for the app icon (`gui/res/hdmon.ico`, `hdmon.icns`, `hard-drive-monitor.png`) in both light and dark mode; there are no per-theme icon sets.
 - **Support** (0.2.17): Help > About ends with the support note and clickable Cash App / X links; `hdmon --help`, `hdmon --version` and `hdmon-gui --version` print the same text.
 - **Window:** one row per drive (Drive, Model, Size, Temp, Health), each tinted with its own status colour.
   RAID arrays get a **bold** row in the array's status colour with a ▼/▶ arrow (click it, double-click the row, or
@@ -229,7 +232,7 @@ Prebuilt binaries (also attached to GitHub releases by CI for `v*` tags):
 |---|---|
 | `dist/hdmon-linux-x86_64` | Linux x86_64, fully static (any distro) |
 | `dist/hdmon-windows-x86_64.exe` + `dist/hdmonw-windows-x86_64.exe` | Windows 10/11 x64 (no DLLs beyond Windows itself) |
-| `hdmon-macos-universal` | macOS 10.15+, Apple Silicon + Intel (built by CI only) |
+| `hdmon-macos-universal` | macOS 10.15+, Apple Silicon + Intel (built only when the Apple workflow is started by hand) |
 
 ### What the installers do
 
@@ -616,8 +619,9 @@ C++ test suite checks the native build against it: identical Health/Performance/
 fixture and scenario, identical alert text, and byte-identical `status` / `detail` / `selftest` output.
 (0.2.4 changed one line in those files: the Windows fallback note no longer tells you to install smartmontools.)
 
-CI (GitHub Actions) builds and tests on Ubuntu, macOS and Windows, smoke-tests the installers, and on a
-`v*` tag attaches the Linux, macOS and Windows binaries, the desktop app builds (`hdmon-gui-*`, `Hard-Drive-Monitor-macos.zip`) and `SHA256SUMS.txt` to a GitHub release.
+CI (GitHub Actions) builds and tests on Ubuntu and Windows, smoke-tests the installers, and on a
+`v*` tag attaches the Linux and Windows binaries, the desktop app builds (`hdmon-gui-*`) and `SHA256SUMS.txt` to a GitHub release.
+Apple (macOS) builds are manual-trigger only: `.github/workflows/apple.yml` runs only when started by hand (workflow_dispatch), never on a push or tag.
 
 ### Changes from the Python version (0.1.x)
 

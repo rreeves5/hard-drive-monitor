@@ -1,103 +1,153 @@
-// Tray icon raster: status circle filling the canvas, app icon centred inside, black stroke on both.
+// Tray icon: pre-rendered drive bitmaps with a pure RGB status disc in the top-left corner.
 #include "doctest.h"
 #include "palette.hpp"
 #include "tray_icon.hpp"
 
 #include <cstdint>
-#include <string>
 #include <vector>
 
 namespace p = hdmon::palette;
 namespace tr = hdmon::tray;
 
-static const char* kStatus[] = {"OK", "WARNING", "CRITICAL", "UNKNOWN"};
+namespace {
 
-static p::Rgb status_rgb(const char* name) {
-    if (std::string(name) == "OK") return p::to_rgb(p::STATUS_OK);
-    if (std::string(name) == "WARNING") return p::to_rgb(p::STATUS_WARNING);
-    if (std::string(name) == "CRITICAL") return p::to_rgb(p::STATUS_CRITICAL);
-    return p::to_rgb(p::STATUS_UNKNOWN);
-}
+struct Case { const char* name; const char* hex; tr::Status status; };
+const Case kCases[] = {
+    {"OK", p::STATUS_OK, tr::Status::Ok},
+    {"WARNING", p::STATUS_WARNING, tr::Status::Warning},
+    {"CRITICAL", p::STATUS_CRITICAL, tr::Status::Critical},
+    {"UNKNOWN", p::STATUS_UNKNOWN, tr::Status::Unknown},
+};
+const int kSizes[] = {16, 20, 24, 32, 48};
 
-static const std::uint8_t* pix(const std::vector<std::uint8_t>& b, int size, int x, int y) {
+const std::uint8_t* pix(const std::vector<std::uint8_t>& b, int size, int x, int y) {
     return b.data() + (y * size + x) * 4;
 }
 
-TEST_CASE("tray geometry scales from the 32 px constants") {
-    CHECK(tr::stroke_w(p::ICON_SIZE) == p::STROKE_W);
-    CHECK(tr::circle_d(p::ICON_SIZE) == p::CIRCLE_D);
-    CHECK(tr::stroke_w(16) == 1);
-    CHECK(tr::circle_d(16) == 14);
-    CHECK(tr::stroke_w(24) == 1);
-    CHECK(tr::circle_d(24) == 22);
+std::vector<std::uint8_t> render(int size, const char* hex) {
+    std::vector<std::uint8_t> buf(static_cast<size_t>(size) * size * 4, 0x7f);
+    tr::render(buf.data(), size, p::to_rgb(hex));
+    return buf;
 }
 
-TEST_CASE("tray icon: app icon inside a stroked status circle at 16/24/32") {
-    for (int size : {16, 24, 32}) {
-        const int stroke = tr::stroke_w(size);
-        const int cd = tr::circle_d(size);
-        const int cx = size / 2;
-        // Just inside the top of the fill (the landscape drive leaves a status ring there).
-        const int ring_y = stroke + 2;
+// The disc centre is at ~31% of the icon width/height, inside the top-left corner.
+int disc_centre(int size) { return size * 15 / 48; }
+
+}  // namespace
+
+TEST_CASE("tray: palette colours map to the matching status") {
+    CHECK(tr::status_from_rgb(p::to_rgb(p::STATUS_OK)) == tr::Status::Ok);
+    CHECK(tr::status_from_rgb(p::to_rgb(p::STATUS_WARNING)) == tr::Status::Warning);
+    CHECK(tr::status_from_rgb(p::to_rgb(p::STATUS_CRITICAL)) == tr::Status::Critical);
+    CHECK(tr::status_from_rgb(p::to_rgb(p::STATUS_UNKNOWN)) == tr::Status::Unknown);
+    CHECK(tr::status_from_rgb(p::Rgb{1, 2, 3}) == tr::Status::Unknown);
+}
+
+TEST_CASE("tray: closest embedded size") {
+    CHECK(tr::nearest_size(16) == 16);
+    CHECK(tr::nearest_size(32) == 32);
+    CHECK(tr::nearest_size(48) == 48);
+    CHECK(tr::nearest_size(10) == 16);
+    CHECK(tr::nearest_size(22) == 24);   // tie between 20 and 24 goes to the larger
+    CHECK(tr::nearest_size(30) == 32);
+    CHECK(tr::nearest_size(64) == 48);
+    CHECK(tr::bitmap(tr::Status::Ok, 32) != nullptr);
+    CHECK(tr::bitmap(tr::Status::Ok, 30) == nullptr);
+}
+
+TEST_CASE("tray: each status has its own bitmap at every embedded size") {
+    for (int size : kSizes) {
         INFO("size=" << size);
-        for (const char* name : kStatus) {
-            p::Rgb want = status_rgb(name);
-            std::vector<std::uint8_t> buf(static_cast<size_t>(size) * size * 4, 0x7f);
-            tr::render(buf.data(), size, want);
-            INFO("status=" << name);
+        for (const Case& a : kCases)
+            for (const Case& b : kCases)
+                if (a.status != b.status)
+                    CHECK(tr::bitmap(a.status, size) != tr::bitmap(b.status, size));
+    }
+}
 
-            const std::uint8_t* ring = pix(buf, size, cx, ring_y);
-            CHECK(ring[0] == want.r);
-            CHECK(ring[1] == want.g);
-            CHECK(ring[2] == want.b);
-            CHECK(ring[3] == 255);
-
-            const std::uint8_t* corner = pix(buf, size, 0, size - 1);
-            CHECK(corner[3] == 0);
-
-            // Stroke ring just inside the bottom edge, on the vertical centre line.
-            const int sy = size - 1 - (stroke > 1 ? 1 : 0);
-            const std::uint8_t* s = pix(buf, size, cx, sy);
-            CHECK(s[0] <= 20);
-            CHECK(s[1] <= 20);
-            CHECK(s[2] <= 20);
-            CHECK(s[3] >= 200);
-
-            // The app icon is inside the circle: some opaque pixel that is not the
-            // status colour and not pure black (the blue drive body or platter).
-            bool found_icon = false;
-            const int x0 = (size - cd) / 2, x1 = x0 + cd;
-            for (int y = x0; y < x1 && !found_icon; ++y) {
-                for (int x = x0; x < x1; ++x) {
-                    const std::uint8_t* q = pix(buf, size, x, y);
-                    if (q[3] < 200) continue;
-                    const bool black = q[0] <= 20 && q[1] <= 20 && q[2] <= 20;
-                    const bool status = q[0] == want.r && q[1] == want.g && q[2] == want.b;
-                    if (!black && !status) found_icon = true;
-                }
-            }
-            CHECK(found_icon);
+TEST_CASE("tray: render picks the bitmap of the requested status") {
+    for (int size : kSizes) {
+        INFO("size=" << size);
+        for (const Case& c : kCases) {
+            INFO("status=" << c.name);
+            const auto buf = render(size, c.hex);
+            const std::uint8_t* want = tr::bitmap(c.status, size);
+            REQUIRE(want != nullptr);
+            CHECK(std::vector<std::uint8_t>(want, want + buf.size()) == buf);
         }
     }
 }
 
-TEST_CASE("tray icon: 32 px fill ellipse matches palette CIRCLE_*") {
-    p::Rgb ok = p::to_rgb(p::STATUS_OK);
-    std::vector<std::uint8_t> buf(static_cast<size_t>(p::ICON_SIZE) * p::ICON_SIZE * 4);
-    tr::render(buf.data(), p::ICON_SIZE, ok);
-    // Top of the fill, on the vertical centre line — status ring, not the icon.
-    const int x = p::CIRCLE_X + p::CIRCLE_D / 2;
-    const int y = p::CIRCLE_Y + 2;
-    const std::uint8_t* ring = pix(buf, p::ICON_SIZE, x, y);
-    CHECK(ring[0] == 0);
-    CHECK(ring[1] == 255);
-    CHECK(ring[2] == 0);
-    CHECK(ring[3] == 255);
-    // A couple of pixels left of the fill, in the stroke (mid-left).
-    const int mid_y = p::CIRCLE_Y + p::CIRCLE_D / 2;
-    const std::uint8_t* st = pix(buf, p::ICON_SIZE, p::CIRCLE_X - 1, mid_y);
-    CHECK(st[0] <= 20);
-    CHECK(st[1] <= 20);
-    CHECK(st[2] <= 20);
-    CHECK(st[3] >= 200);
+TEST_CASE("tray: status disc in the top-left is exactly the palette colour and opaque") {
+    for (int size : kSizes) {
+        INFO("size=" << size);
+        for (const Case& c : kCases) {
+            INFO("status=" << c.name);
+            const auto buf = render(size, c.hex);
+            const p::Rgb want = p::to_rgb(c.hex);
+            const int ctr = disc_centre(size);
+            const std::uint8_t* d = pix(buf, size, ctr, ctr);
+            CHECK(d[0] == want.r);
+            CHECK(d[1] == want.g);
+            CHECK(d[2] == want.b);
+            CHECK(d[3] == 255);
+        }
+    }
+}
+
+TEST_CASE("tray: green / yellow / red discs are pure RGB (no tinting)") {
+    const int ctr = disc_centre(32);
+    auto px = [&](const char* hex) { return render(32, hex); };
+    const auto g = px(p::STATUS_OK), y = px(p::STATUS_WARNING), r = px(p::STATUS_CRITICAL);
+    CHECK(pix(g, 32, ctr, ctr)[0] == 0);   CHECK(pix(g, 32, ctr, ctr)[1] == 255); CHECK(pix(g, 32, ctr, ctr)[2] == 0);
+    CHECK(pix(y, 32, ctr, ctr)[0] == 255); CHECK(pix(y, 32, ctr, ctr)[1] == 255); CHECK(pix(y, 32, ctr, ctr)[2] == 0);
+    CHECK(pix(r, 32, ctr, ctr)[0] == 255); CHECK(pix(r, 32, ctr, ctr)[1] == 0);   CHECK(pix(r, 32, ctr, ctr)[2] == 0);
+}
+
+TEST_CASE("tray: true alpha channel (transparent corner, opaque drive, partial edges)") {
+    for (int size : kSizes) {
+        INFO("size=" << size);
+        const auto buf = render(size, p::STATUS_OK);
+        // Bottom-left corner is empty space around the drive.
+        CHECK(pix(buf, size, 0, size - 1)[3] == 0);
+        CHECK(pix(buf, size, size - 1, 0)[3] == 0);
+        bool opaque = false, partial = false;
+        for (size_t i = 3; i < buf.size(); i += 4) {
+            if (buf[i] == 255) opaque = true;
+            if (buf[i] > 0 && buf[i] < 255) partial = true;
+        }
+        CHECK(opaque);
+        CHECK(partial);
+    }
+}
+
+TEST_CASE("tray: statuses differ only around the top-left disc, the drive is never tinted") {
+    for (int size : kSizes) {
+        INFO("size=" << size);
+        const auto g = render(size, p::STATUS_OK);
+        const auto r = render(size, p::STATUS_CRITICAL);
+        const int limit = size * 3 / 4;   // the disc and its outline end before 63% of the width
+        int differing = 0;
+        for (int y = 0; y < size; ++y)
+            for (int x = 0; x < size; ++x)
+                for (int c = 0; c < 4; ++c)
+                    if (pix(g, size, x, y)[c] != pix(r, size, x, y)[c]) {
+                        ++differing;
+                        CHECK(x < limit);
+                        CHECK(y < limit);
+                        break;
+                    }
+        CHECK(differing > 0);
+    }
+}
+
+TEST_CASE("tray: other sizes are resampled from the closest bitmap and keep the disc colour") {
+    const int size = 28;   // between 24 and 32 -> resampled from 32
+    const auto buf = render(size, p::STATUS_CRITICAL);
+    const int ctr = disc_centre(size);
+    const std::uint8_t* d = pix(buf, size, ctr, ctr);
+    CHECK(d[0] == 255);
+    CHECK(d[1] == 0);
+    CHECK(d[2] == 0);
+    CHECK(d[3] == 255);
 }

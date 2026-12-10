@@ -1,5 +1,5 @@
 // Shared status palette and the desktop app's theme colours.
-// Tray circle: the VB DiskMonitor's pure RGB (with Richard's critical red override); do not restyle it.
+// Tray status disc: the VB DiskMonitor's pure RGB (with Richard's critical red override); do not restyle it.
 // Window / list colours (0.2.17): SuperPing's dark and light palettes (superping/gui/theme.cpp), so both apps look alike.
 // The CLI terminal output uses the terminal's own 16 ANSI colours (red/green/yellow) and has no hex values.
 #pragma once
@@ -9,7 +9,7 @@ namespace hdmon::palette {
 
 struct Rgb { std::uint8_t r, g, b; };
 
-// Tray circle / status colours (pure RGB, both themes).
+// Tray status disc / status colours (pure RGB, both themes).
 inline constexpr const char* STATUS_OK       = "#00FF00";
 inline constexpr const char* STATUS_WARNING  = "#FFFF00";
 inline constexpr const char* STATUS_CRITICAL = "#FF0000";
@@ -45,12 +45,8 @@ inline constexpr const Theme& theme(bool dark) { return dark ? THEME_DARK : THEM
 // Status dot drawn before the drive name in the main list.
 inline constexpr const char* STATUS_DOT = "\u25CF";
 
-// Tray icon geometry at ICON_SIZE: status circle nearly fills the canvas, app icon
-// centred inside it, both with a black stroke. CIRCLE_* is the fill ellipse
-// (stroke sits outside it).
+// Tray icon size the desktop app asks for (src/tray_icon.cpp picks the closest embedded bitmap).
 inline constexpr int ICON_SIZE = 32;
-inline constexpr int STROKE_W = 2;
-inline constexpr int CIRCLE_X = 2, CIRCLE_Y = 2, CIRCLE_D = 28;
 
 // "#RRGGBB" -> Rgb (constexpr so the tests can pin the exact numbers).
 constexpr int hex_nibble(char c) {
