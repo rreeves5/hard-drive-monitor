@@ -1,7 +1,9 @@
 # hdmon-gui: wxWidgets desktop app (tray icon + drive list), built on hdmon_core.
 #   -DHDMON_BUILD_GUI=ON                    use an installed wxWidgets 3.2+ (Linux: libwxgtk3.2-dev)
-#   -DHDMON_BUILD_GUI=ON -DHDMON_WX_FETCH=ON  download wxWidgets 3.2.8 and link it statically (CI, Windows, macOS)
-set(HDMON_WX_VERSION 3.2.8)
+#   -DHDMON_BUILD_GUI=ON -DHDMON_WX_FETCH=ON  download wxWidgets 3.3.4 and link it statically (CI, Windows, macOS)
+# 3.3 is what gives Windows a real dark mode (wxApp::SetAppearance: dark title bars, menus, scrollbars, tray menu),
+# the same toolkit version SuperPing uses.
+set(HDMON_WX_VERSION 3.3.4)
 
 if(HDMON_WX_FETCH)
   include(FetchContent)
@@ -18,7 +20,7 @@ if(HDMON_WX_FETCH)
   foreach(opt wxUSE_WEBVIEW wxUSE_MEDIACTRL wxUSE_STC wxUSE_PROPGRID wxUSE_RIBBON wxUSE_AUI wxUSE_OPENGL
               wxUSE_GLCANVAS wxUSE_RICHTEXT wxUSE_XRC wxUSE_XML wxUSE_LIBTIFF wxUSE_WEBREQUEST
               wxUSE_SOCKETS wxUSE_URL wxUSE_PROTOCOL wxUSE_FS_INET wxUSE_SECRETSTORE wxUSE_LIBSDL
-              wxUSE_GSTREAMER wxUSE_LIBNOTIFY wxUSE_SPELLCHECK wxUSE_PRIVATE_FONTS)
+              wxUSE_GSTREAMER wxUSE_LIBNOTIFY wxUSE_SPELLCHECK wxUSE_PRIVATE_FONTS wxUSE_LIBWEBP wxUSE_NANOSVG)
     set(${opt} OFF CACHE STRING "" FORCE)
   endforeach()
   # Linux: GTK already pulls in zlib/libpng/libjpeg, so use the system ones (wx's bundled zlib also
@@ -36,7 +38,7 @@ if(HDMON_WX_FETCH)
   endforeach()
   FetchContent_Declare(wxWidgets
     URL https://github.com/wxWidgets/wxWidgets/releases/download/v${HDMON_WX_VERSION}/wxWidgets-${HDMON_WX_VERSION}.tar.bz2
-    URL_HASH SHA256=c74784904109d7229e6894c85cfa068f1106a4a07c144afd78af41f373ee0fe6
+    URL_HASH SHA256=815c16cafa4fcbfcf25c5c0a3418309c62257b8a3b6f91d85a1367a134f98c98
     DOWNLOAD_EXTRACT_TIMESTAMP TRUE)
   FetchContent_MakeAvailable(wxWidgets)
   set(HDMON_WX_LIBS wx::core wx::base)

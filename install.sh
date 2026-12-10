@@ -134,7 +134,7 @@ if [ "$SYSTEM" = 1 ]; then
   echo "system_link=/usr/local/bin/hdmon" >> "$STATE_DIR/install-state"
 fi
 
-say "Installed: $("$BIN/hdmon" --version)  ($METHOD, $BIN/hdmon)"
+say "Installed: $("$BIN/hdmon" --version | head -n 1)  ($METHOD, $BIN/hdmon)"
 
 # --- schedule the background check (on by default)
 if [ "$SERVICE" = 1 ]; then

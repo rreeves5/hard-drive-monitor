@@ -36,8 +36,8 @@ TEST_CASE("tray colour = worst drive, VB order UNKNOWN < OK < WARNING < CRITICAL
     CHECK(g::status_color("WARNING") == "#FFFF00");
     CHECK(g::status_color("CRITICAL") == "#FF0000");
     CHECK(g::status_color("UNKNOWN") == "#8A8F98");
-    CHECK(g::row_tint("CRITICAL") == "#FF0000");
-    CHECK(g::row_tint("UNKNOWN") == "#E4E6EA");
+    CHECK(g::row_colours("CRITICAL", 0, true).bg == "#482227");
+    CHECK(g::row_colours("CRITICAL", 0, false).bg == "#FBE1E1");
     CHECK(g::status_label("UNKNOWN") == "No SMART data");
 }
 
@@ -187,39 +187,77 @@ TEST_CASE("palette: exact status colours are pinned") {
     CHECK(std::string(p::STATUS_UNKNOWN) == "#8A8F98");
     CHECK(eq(p::to_rgb(p::STATUS_OK), 0, 255, 0));
     CHECK(eq(p::to_rgb(p::STATUS_WARNING), 255, 255, 0));
-    CHECK(eq(p::to_rgb(p::ROW_WARNING), 255, 255, 0));
-    CHECK(eq(p::to_rgb(p::ROW_OK), 0, 255, 0));
     CHECK(eq(p::to_rgb(p::STATUS_CRITICAL), 255, 0, 0));
     CHECK(eq(p::to_rgb(p::STATUS_UNKNOWN), 138, 143, 152));
-    // Row tints, black text
-    CHECK(std::string(p::ROW_OK) == "#00FF00");
-    CHECK(std::string(p::ROW_WARNING) == "#FFFF00");
-    CHECK(std::string(p::ROW_CRITICAL) == "#FF0000");
-    CHECK(std::string(p::ROW_UNKNOWN) == "#E4E6EA");
-    CHECK(eq(p::to_rgb(p::ROW_CRITICAL), 255, 0, 0));
-    CHECK(eq(p::to_rgb(p::ROW_UNKNOWN), 228, 230, 234));
-    CHECK(eq(p::to_rgb(p::ROW_TEXT), 0, 0, 0));
-    // Dark-mode row tints (tray STATUS_* stay neon)
-    CHECK(std::string(p::ROW_OK_DARK) == "#7FB866");
-    CHECK(std::string(p::ROW_WARNING_DARK) == "#E0BA63");
-    CHECK(std::string(p::ROW_CRITICAL_DARK) == "#D87064");
-    CHECK(std::string(p::ROW_UNKNOWN_DARK) == "#3A3A3E");
-    CHECK(eq(p::to_rgb(p::ROW_OK_DARK), 0x7F, 0xB8, 0x66));
-    CHECK(eq(p::to_rgb(p::ROW_WARNING_DARK), 0xE0, 0xBA, 0x63));
-    CHECK(eq(p::to_rgb(p::ROW_CRITICAL_DARK), 0xD8, 0x70, 0x64));
-    CHECK(eq(p::to_rgb(p::ROW_TEXT_DARK), 0x1A, 0x1A, 0x1A));
-    CHECK(eq(p::to_rgb(p::ROW_TEXT_DARK_UNKNOWN), 0xD4, 0xD4, 0xD4));
     // GUI helpers go through the palette
     CHECK(g::status_color("CRITICAL") == p::STATUS_CRITICAL);
-    CHECK(g::row_tint("CRITICAL") == p::ROW_CRITICAL);
     CHECK(g::status_color("") == p::STATUS_UNKNOWN);
-    CHECK(g::row_tint("") == p::ROW_UNKNOWN);
     // Tray icon geometry (28 px fill circle, 2 px black stroke, app icon inside, 32 px)
     CHECK(p::ICON_SIZE == 32);
     CHECK(p::STROKE_W == 2);
     CHECK(p::CIRCLE_X == 2);
     CHECK(p::CIRCLE_Y == 2);
     CHECK(p::CIRCLE_D == 28);
+}
+
+TEST_CASE("theme: SuperPing dark and light palettes are pinned") {
+    namespace p = hdmon::palette;
+    const p::Theme& d = p::THEME_DARK;
+    CHECK(std::string(d.bg) == "#1B1C1F");
+    CHECK(std::string(d.card) == "#222327");
+    CHECK(std::string(d.card2) == "#2A2C31");
+    CHECK(std::string(d.border) == "#36383E");
+    CHECK(std::string(d.text) == "#E8EAED");
+    CHECK(std::string(d.muted) == "#9AA0A6");
+    CHECK(std::string(d.accent) == "#1A7FD4");
+    CHECK(std::string(d.good) == "#5FD068");
+    CHECK(std::string(d.warn) == "#E3B341");
+    CHECK(std::string(d.bad) == "#E5484D");
+    CHECK(std::string(d.bad_row) == "#482227");
+    CHECK(std::string(d.bad_text) == "#E68185");
+    CHECK(std::string(d.alt_row) == "#1E1F23");
+    CHECK(std::string(d.header) == "#2B2D32");
+    const p::Theme& l = p::THEME_LIGHT;
+    CHECK(std::string(l.bg) == "#F1F3F5");
+    CHECK(std::string(l.card) == "#FFFFFF");
+    CHECK(std::string(l.text) == "#1D1F23");
+    CHECK(std::string(l.muted) == "#5F6670");
+    CHECK(std::string(l.accent) == "#0A6FD6");
+    CHECK(std::string(l.good) == "#1F8F3A");
+    CHECK(std::string(l.warn) == "#A86B00");
+    CHECK(std::string(l.bad) == "#C9302C");
+    CHECK(std::string(l.bad_row) == "#FBE1E1");
+    CHECK(std::string(l.bad_text) == "#8D2A29");
+    CHECK(std::string(l.alt_row) == "#F7F8FA");
+    CHECK(std::string(l.header) == "#ECEEF1");
+    CHECK(&p::theme(true) == &p::THEME_DARK);
+    CHECK(&p::theme(false) == &p::THEME_LIGHT);
+}
+
+TEST_CASE("main list rows: striping, status text colours, critical tint, status dot") {
+    namespace p = hdmon::palette;
+    auto ok0 = g::row_colours("OK", 0, true), ok1 = g::row_colours("OK", 1, true);
+    CHECK(ok0.bg == p::THEME_DARK.card);
+    CHECK(ok1.bg == p::THEME_DARK.alt_row);
+    CHECK(ok0.fg == p::THEME_DARK.good);
+    CHECK(ok0.dot == p::THEME_DARK.good);
+    auto w = g::row_colours("WARNING", 2, false);
+    CHECK(w.bg == p::THEME_LIGHT.card);
+    CHECK(w.fg == p::THEME_LIGHT.warn);
+    auto c = g::row_colours("CRITICAL", 1, true);
+    CHECK(c.bg == p::THEME_DARK.bad_row);
+    CHECK(c.fg == p::THEME_DARK.bad_text);
+    CHECK(c.dot == p::THEME_DARK.bad);
+    auto cl = g::row_colours("CRITICAL", 0, false);
+    CHECK(cl.bg == p::THEME_LIGHT.bad_row);
+    CHECK(cl.fg == p::THEME_LIGHT.bad_text);
+    auto u = g::row_colours("UNKNOWN", 0, true);
+    CHECK(u.fg == p::THEME_DARK.muted);
+    CHECK(u.dot == p::STATUS_UNKNOWN);
+    CHECK(g::with_status_dot("C:") == "\u25CF C:");
+    CHECK(g::with_status_dot("\u25BC md0") == "\u25BC \u25CF md0");
+    CHECK(g::with_status_dot("\u25B6 MegaRAID bus/0") == "\u25B6 \u25CF MegaRAID bus/0");
+    CHECK(g::with_status_dot("      sdb (failed)") == "      \u25CF sdb (failed)");
 }
 
 TEST_CASE("RAID rows: array bold with arrow and state, members indented, raw disks not repeated") {
@@ -236,7 +274,7 @@ TEST_CASE("RAID rows: array bold with arrow and state, members indented, raw dis
     CHECK(md0->cells[0] == "\u25BC md0");
     CHECK(md0->cells[4] == "Degraded");
     CHECK(md0->status == "CRITICAL");                 // degraded mirror with a critical member
-    CHECK(g::row_tint(md0->status) == "#FF0000");
+    CHECK(g::row_colours(md0->status, md0_at, true).bg == "#482227");
     REQUIRE(md0_at + 2 < rows.size());
     CHECK(rows[md0_at + 1].kind == g::DisplayRow::MEMBER);
     CHECK(rows[md0_at + 1].cells[0] == "      sdb");
@@ -244,7 +282,7 @@ TEST_CASE("RAID rows: array bold with arrow and state, members indented, raw dis
     CHECK(rows[md0_at + 2].cells[0] == "      sdd (failed)");
     // a failed member is Critical red even though its own SMART is 100%
     CHECK(rows[md0_at + 2].status == "CRITICAL");
-    CHECK(g::row_tint(rows[md0_at + 2].status) == "#FF0000");
+    CHECK(g::row_colours(rows[md0_at + 2].status, md0_at + 2, true).fg == "#E68185");
     CHECK(rows[md0_at + 2].cells[4] == "Failed (removed from array)");
     // the controller's own state is unknown: rolled up from the disks, and the label says so
     for (auto& r : rows)

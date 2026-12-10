@@ -16,9 +16,14 @@ namespace hdmon::gui {
 // No drives / only drives without SMART data -> UNKNOWN (gray).
 std::string tray_status(const std::vector<Result>& results);
 int gui_rank(const std::string& status);
-// Strong colour for the tray circle and the soft row tint (RGB hex, same values as the VB app).
+// Strong colour for the tray circle (RGB hex, same values as the VB app).
 std::string status_color(const std::string& status);   // palette::STATUS_* (#00FF00 #FFFF00 #FF0000 #8A8F98)
-std::string row_tint(const std::string& status);       // palette::ROW_*    (#00FF00 #FFFF00 #FF0000 #E4E6EA)
+// Main-list row colours in SuperPing's style: card / alt-row striping (index parity), status as text colour;
+// CRITICAL rows get the red tint. Hex "#RRGGBB" from palette::theme(dark).
+struct RowColours { std::string bg, fg, dot; };
+RowColours row_colours(const std::string& status, size_t index, bool dark);
+// First cell with the status dot: "C:" -> "● C:", "▼ md0" -> "▼ ● md0", "      sdb" -> "      ● sdb".
+std::string with_status_dot(const std::string& cell0);
 std::string status_label(const std::string& status);   // "OK", "Warning", "Critical", "No SMART data"
 
 // "C:" / "E: F:" (Windows letters), "/ /home" (mounts), "Disk 2" (Windows, no letter), "sda".

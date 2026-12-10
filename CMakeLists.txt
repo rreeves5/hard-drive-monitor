@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 3.16)
-project(hard_drive_monitor VERSION 0.2.16 LANGUAGES C CXX)
+project(hard_drive_monitor VERSION 0.2.17 LANGUAGES C CXX)
 
 set(CMAKE_CXX_STANDARD 17)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
@@ -10,7 +10,7 @@ endif()
 
 option(HDMON_STATIC "Link the executable statically where the platform allows it" ON)
 option(HDMON_BUILD_TESTS "Build the doctest test runner" ON)
-option(HDMON_BUILD_GUI "Build the hdmon-gui desktop app (needs wxWidgets 3.2+)" OFF)
+option(HDMON_BUILD_GUI "Build the hdmon-gui desktop app (needs wxWidgets 3.2+, 3.3+ for Windows dark mode)" OFF)
 option(HDMON_WX_FETCH "HDMON_BUILD_GUI: download and build wxWidgets statically instead of using an installed one" OFF)
 
 # ---- vendored SQLite amalgamation (C)

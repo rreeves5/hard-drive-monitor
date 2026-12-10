@@ -12,6 +12,7 @@
 #include "raid.hpp"
 #include "render.hpp"
 #include "silence.hpp"
+#include "support.hpp"
 #include "update.hpp"
 
 #include <wx/wx.h>
@@ -23,6 +24,10 @@
 #include <wx/statline.h>
 #include <wx/taskbar.h>
 #include <wx/hyperlink.h>
+#include <wx/generic/hyperlink.h>
+#include <wx/dcbuffer.h>
+#include <wx/dcgraph.h>
+#include <wx/settings.h>
 #include <wx/mstream.h>
 #include <wx/utils.h>
 
@@ -34,8 +39,10 @@
 #include <libproc.h>
 #endif
 #endif
+#include <algorithm>
 #include <ctime>
 #include <cstdio>
+#include <functional>
 #include <memory>
 #include <set>
 #include <vector>
@@ -91,22 +98,68 @@ static wxIcon app_icon() {
 }
 
 // Dark is the default. View > Dark / Light (and Options > Theme) persist [gui] theme in config.toml.
+// Colours: SuperPing's palette (palette::THEME_DARK / THEME_LIGHT), so both apps look alike.
 struct ThemePal {
-    wxColour bg, panel, text, muted;
+    wxColour bg, card, card2, border, text, muted, accent, link, good, warn, bad, bad_row, bad_text, alt_row, header;
 };
 static bool g_dark = true;
+static ThemePal make_pal(const hdmon::palette::Theme& t) {
+    return ThemePal{C(t.bg), C(t.card), C(t.card2), C(t.border), C(t.text), C(t.muted), C(t.accent), C(t.link),
+                    C(t.good), C(t.warn), C(t.bad), C(t.bad_row), C(t.bad_text), C(t.alt_row), C(t.header)};
+}
 static const ThemePal& tpal() {
-    static const ThemePal dark{wxColour(0x1e, 0x1e, 0x1e), wxColour(0x25, 0x25, 0x26),
-                               wxColour(0xd4, 0xd4, 0xd4), wxColour(0x9a, 0x9a, 0x9a)};
-    static const ThemePal light{wxColour(0xf1, 0xf3, 0xf5), wxColour(0xff, 0xff, 0xff),
-                                wxColour(0x1d, 0x1f, 0x23), wxColour(0x5f, 0x66, 0x70)};
+    static const ThemePal dark = make_pal(hdmon::palette::THEME_DARK);
+    static const ThemePal light = make_pal(hdmon::palette::THEME_LIGHT);
     return g_dark ? dark : light;
 }
+static wxColour mix(const wxColour& a, const wxColour& b, double t) {
+    auto m = [t](int x, int y) { return static_cast<unsigned char>(x + (y - x) * t + 0.5); };
+    return wxColour(m(a.Red(), b.Red()), m(a.Green(), b.Green()), m(a.Blue(), b.Blue()));
+}
+static wxFont ui_font(int delta = 0, bool bold = false) {
+    wxFont f = wxSystemSettings::GetFont(wxSYS_DEFAULT_GUI_FONT);
+    if (delta) f.SetPointSize(f.GetPointSize() + delta);
+    if (bold) f.SetWeight(wxFONTWEIGHT_BOLD);
+    return f;
+}
+
+#ifdef __WXMSW__
+// Popup menus (tray right-click, list right-click) follow the app's theme. wxApp::SetAppearance (wx 3.3) already
+// sets the process-wide preferred app mode; this repeats it for every top-level window, including the tray icon's
+// hidden message window that owns the tray menu, and flushes the cached menu theme so a View > Dark / Light switch
+// shows up in the next popup instead of only after a restart. uxtheme ordinals: 135 SetPreferredAppMode
+// (Windows 10 1903+), 133 AllowDarkModeForWindow, 136 FlushMenuThemes.
+static void msw_dark_menus(bool dark) {
+    static HMODULE ux = LoadLibraryW(L"uxtheme.dll");
+    if (!ux) return;
+    using SetModeFn = int(WINAPI*)(int);
+    using AllowFn = BOOL(WINAPI*)(HWND, BOOL);
+    using FlushFn = void(WINAPI*)();
+    static auto set_mode = reinterpret_cast<SetModeFn>(GetProcAddress(ux, MAKEINTRESOURCEA(135)));
+    static auto allow = reinterpret_cast<AllowFn>(GetProcAddress(ux, MAKEINTRESOURCEA(133)));
+    static auto flush = reinterpret_cast<FlushFn>(GetProcAddress(ux, MAKEINTRESOURCEA(136)));
+    if (set_mode) set_mode(dark ? 2 : 3);   // ForceDark / ForceLight
+    for (wxWindow* w : wxTopLevelWindows) {
+        HWND h = reinterpret_cast<HWND>(w->GetHWND());
+        if (!h) continue;
+        if (allow) allow(h, dark ? TRUE : FALSE);
+        SendMessageW(h, WM_THEMECHANGED, 0, 0);
+    }
+    if (flush) flush();
+}
+#endif
+
 static void set_dark(bool on) {
     g_dark = on;
+#if wxCHECK_VERSION(3, 3, 0)
+    if (wxTheApp) wxTheApp->SetAppearance(on ? wxApp::Appearance::Dark : wxApp::Appearance::Light);
+#endif
 #ifdef __WXGTK__
     if (GtkSettings* st = gtk_settings_get_default())
         g_object_set(st, "gtk-application-prefer-dark-theme", on ? TRUE : FALSE, nullptr);
+#endif
+#ifdef __WXMSW__
+    msw_dark_menus(on);
 #endif
 }
 
@@ -129,26 +182,188 @@ static void titlebar_dark(wxWindow* w, bool dark) {
 }
 #endif
 
-static void apply_theme(wxWindow* w) {
-    if (!w) return;
-    const ThemePal& p = tpal();
-    if (dynamic_cast<wxTextCtrl*>(w) || dynamic_cast<wxListCtrl*>(w) || dynamic_cast<wxNotebook*>(w)) {
-        w->SetBackgroundColour(p.panel);
-        w->SetForegroundColour(p.text);
-    } else if (dynamic_cast<wxStaticText*>(w) || dynamic_cast<wxCheckBox*>(w) || dynamic_cast<wxRadioButton*>(w) ||
-               dynamic_cast<wxChoice*>(w) || dynamic_cast<wxSpinCtrl*>(w) || dynamic_cast<wxButton*>(w) ||
-               dynamic_cast<wxHyperlinkCtrl*>(w)) {
-        w->SetForegroundColour(p.text);
-        if (dynamic_cast<wxStaticText*>(w)) w->SetBackgroundColour(p.bg);
+// ------------------------------------------------------------------ SuperPing-style widgets
+// Rounded rectangles look jagged without antialiasing; draw them through wxGCDC when the DC allows it.
+static void round_rect(wxDC& dc, const wxRect& r, const wxColour& fill, const wxColour& border, double radius) {
+    auto draw = [&](wxDC& d) {
+        d.SetPen(border.IsOk() ? wxPen(border) : *wxTRANSPARENT_PEN);
+        d.SetBrush(wxBrush(fill));
+        d.DrawRoundedRectangle(r, radius);
+    };
+    if (auto* m = dynamic_cast<wxMemoryDC*>(&dc)) {
+        wxGCDC gc(*m);
+        draw(gc);
+    } else if (auto* w = dynamic_cast<wxWindowDC*>(&dc)) {
+        wxGCDC gc(*w);
+        draw(gc);
     } else {
-        w->SetBackgroundColour(p.bg);
+        draw(dc);
+    }
+}
+
+// Rounded card with a 1px border; children sit inside a small margin.
+class Card : public wxPanel {
+public:
+    explicit Card(wxWindow* parent) : wxPanel(parent, wxID_ANY) {
+        SetBackgroundStyle(wxBG_STYLE_PAINT);
+        Bind(wxEVT_PAINT, [this](wxPaintEvent&) {
+            wxAutoBufferedPaintDC dc(this);
+            wxWindow* p = GetParent();
+            dc.SetBackground(wxBrush(p ? p->GetBackgroundColour() : tpal().bg));
+            dc.Clear();
+            wxRect r = GetClientRect();
+            round_rect(dc, wxRect(r.x, r.y, r.width - 1, r.height - 1), tpal().card, tpal().border, FromDIP(6));
+        });
+        Bind(wxEVT_SIZE, [this](wxSizeEvent& e) { Refresh(); e.Skip(); });
+    }
+};
+
+// Secondary text (notes, hints): theme's muted colour.
+class MutedText : public wxStaticText {
+public:
+    MutedText(wxWindow* parent, const wxString& label) : wxStaticText(parent, wxID_ANY, label) {}
+};
+
+// Flat rounded button: Accent (blue, white text) for the default action, Plain (card2 + border) for the rest.
+// Sends wxEVT_BUTTON with its id, so wxDialog's wxID_OK / wxID_CANCEL handling works as with wxButton.
+class FlatButton : public wxPanel {
+public:
+    enum class Kind { Accent, Plain };
+    FlatButton(wxWindow* parent, wxWindowID id, const wxString& label, Kind kind)
+        : wxPanel(parent, id), label_(label), kind_(kind) {
+        SetBackgroundStyle(wxBG_STYLE_PAINT);
+        wxClientDC dc(this);
+        dc.SetFont(ui_font(0, true));
+        wxSize ts = dc.GetTextExtent(label);
+        SetMinSize(wxSize(std::max(FromDIP(72), ts.x + FromDIP(28)), FromDIP(28)));
+        SetCursor(wxCursor(wxCURSOR_HAND));
+        Bind(wxEVT_PAINT, &FlatButton::OnPaint, this);
+        Bind(wxEVT_ENTER_WINDOW, [this](wxMouseEvent&) { hover_ = true; Refresh(); });
+        Bind(wxEVT_LEAVE_WINDOW, [this](wxMouseEvent&) { hover_ = down_ = false; Refresh(); });
+        Bind(wxEVT_LEFT_DOWN, [this](wxMouseEvent&) { down_ = true; Refresh(); });
+        Bind(wxEVT_LEFT_UP, [this](wxMouseEvent&) {
+            bool was = down_;
+            down_ = false;
+            Refresh();
+            if (was && IsEnabled()) Click();
+        });
+    }
+    void Click() {
+        wxCommandEvent ev(wxEVT_BUTTON, GetId());
+        ev.SetEventObject(this);
+        ProcessWindowEvent(ev);
+    }
+    bool Enable(bool e = true) override {
+        bool r = wxPanel::Enable(e);
+        Refresh();
+        return r;
+    }
+
+private:
+    void OnPaint(wxPaintEvent&) {
+        wxAutoBufferedPaintDC dc(this);
+        dc.SetBackground(wxBrush(GetParent()->GetBackgroundColour()));
+        dc.Clear();
+        const ThemePal& p = tpal();
+        wxColour fill = kind_ == Kind::Accent ? p.accent : p.card2;
+        wxColour fg = kind_ == Kind::Plain ? p.text : *wxWHITE;
+        if (!IsEnabled()) {
+            fill = p.card2;
+            fg = p.muted;
+        } else if (down_) {
+            fill = mix(fill, *wxBLACK, 0.2);
+        } else if (hover_) {
+            fill = mix(fill, *wxWHITE, 0.12);
+        }
+        wxRect r = GetClientRect();
+        round_rect(dc, wxRect(0, 0, r.width - 1, r.height - 1), fill,
+                   IsEnabled() && kind_ != Kind::Plain ? fill : p.border, FromDIP(4));
+        dc.SetFont(ui_font(0, true));
+        dc.SetTextForeground(fg);
+        wxSize ts = dc.GetTextExtent(label_);
+        dc.DrawText(label_, (r.width - ts.x) / 2, (r.height - ts.y) / 2);
+    }
+    wxString label_;
+    Kind kind_;
+    bool hover_ = false, down_ = false;
+};
+
+// Clickable link in the theme's link colour (generic control: the native Windows one ignores colours).
+static wxGenericHyperlinkCtrl* make_link(wxWindow* parent, const wxString& label, const wxString& url) {
+    return new wxGenericHyperlinkCtrl(parent, wxID_ANY, label, url, wxDefaultPosition, wxDefaultSize,
+                                      wxHL_DEFAULT_STYLE);
+}
+
+// Enter = default action, Esc = cancel / close (FlatButtons are panels, so wxDialog can't find them by itself).
+static void dialog_keys(wxDialog* d, std::function<void()> ok, std::function<void()> cancel) {
+    d->Bind(wxEVT_CHAR_HOOK, [ok, cancel](wxKeyEvent& e) {
+        int k = e.GetKeyCode();
+        if (k == WXK_ESCAPE) { cancel(); return; }
+        if ((k == WXK_RETURN || k == WXK_NUMPAD_ENTER) && !e.HasAnyModifiers()) {
+            wxWindow* f = wxWindow::FindFocus();
+            auto* t = dynamic_cast<wxTextCtrl*>(f);
+            if (!t || !t->IsMultiLine()) { ok(); return; }
+        }
+        e.Skip();
+    });
+}
+
+// SuperPing's recolour(): panels take the parent's colour, inputs card2, text/checkboxes the theme text (or muted),
+// wxChoice stays native (follows wxApp::SetAppearance), custom-painted widgets read the palette when they paint.
+static void recolour(wxWindow* w, const wxColour& parent_bg) {
+    const ThemePal& p = tpal();
+    wxColour bg = parent_bg;
+    if (dynamic_cast<Card*>(w)) {
+        bg = p.card;
+        w->SetBackgroundColour(bg);
+    } else if (dynamic_cast<FlatButton*>(w)) {
+        // paints itself
+    } else if (auto* lc = dynamic_cast<wxListCtrl*>(w)) {
+        lc->SetBackgroundColour(p.card);
+        lc->SetForegroundColour(p.text);
+#if wxCHECK_VERSION(3, 1, 1)
+        wxItemAttr h(p.muted, p.header, ui_font(-1, true));
+        lc->SetHeaderAttr(h);
+#endif
+    } else if (dynamic_cast<wxTextCtrl*>(w) || dynamic_cast<wxSpinCtrl*>(w)) {
+        w->SetBackgroundColour(p.card2);
+        w->SetForegroundColour(p.text);
+    } else if (auto* hl = dynamic_cast<wxGenericHyperlinkCtrl*>(w)) {
+        hl->SetBackgroundColour(parent_bg);
+        hl->SetNormalColour(p.link);
+        hl->SetVisitedColour(p.link);
+        hl->SetHoverColour(mix(p.link, p.text, 0.3));
+    } else if (dynamic_cast<wxStaticText*>(w) || dynamic_cast<wxCheckBox*>(w)) {
+        w->SetBackgroundColour(parent_bg);
+        w->SetForegroundColour(dynamic_cast<MutedText*>(w) ? p.muted : p.text);
+    } else if (dynamic_cast<wxChoice*>(w) || dynamic_cast<wxButton*>(w)) {
+        // native look; follows wxApp::SetAppearance
+    } else if (dynamic_cast<wxTopLevelWindow*>(w)) {
+        bg = p.bg;
+        w->SetBackgroundColour(bg);
+        w->SetForegroundColour(p.text);
+    } else if (dynamic_cast<wxNotebook*>(w)) {
+        w->SetBackgroundColour(parent_bg);
+        w->SetForegroundColour(p.text);
+        bg = p.card;
+    } else {
+        w->SetBackgroundColour(parent_bg);
         w->SetForegroundColour(p.text);
     }
+    for (wxWindow* ch : w->GetChildren())
+        if (!ch->IsTopLevel()) recolour(ch, bg);
+}
+
+static void apply_theme(wxWindow* top) {
+    if (!top) return;
+    top->Freeze();
+    recolour(top, tpal().bg);
 #ifdef __WXMSW__
-    if (dynamic_cast<wxTopLevelWindow*>(w)) titlebar_dark(w, g_dark);
+    if (dynamic_cast<wxTopLevelWindow*>(top)) titlebar_dark(top, g_dark);
 #endif
-    for (wxWindow* c : w->GetChildren()) apply_theme(c);
-    w->Refresh();
+    top->Thaw();
+    top->Refresh();
+    top->Update();
 }
 
 
@@ -190,7 +405,7 @@ public:
         auto* page = new wxPanel(nb);
         auto* ps = new wxBoxSizer(wxVERTICAL);
         auto* lv = new wxListCtrl(page, wxID_ANY, wxDefaultPosition, FromDIP(wxSize(660, 270)),
-                                  wxLC_REPORT | wxLC_NO_HEADER | wxLC_SINGLE_SEL);
+                                  wxLC_REPORT | wxLC_NO_HEADER | wxLC_SINGLE_SEL | wxBORDER_NONE);
         lv->AppendColumn("", wxLIST_FORMAT_LEFT, FromDIP(210));
         lv->AppendColumn("", wxLIST_FORMAT_LEFT, FromDIP(440));
         long i = 0;
@@ -202,7 +417,7 @@ public:
             ++i;
         }
         ps->Add(lv, 1, wxEXPAND);
-        auto* nt = new wxStaticText(page, wxID_ANY, U(notes.empty() ? std::string() : "Notes: " + replace_all(notes, "; ", "\n")));
+        auto* nt = new MutedText(page, U(notes.empty() ? std::string() : "Notes: " + replace_all(notes, "; ", "\n")));
         nt->Wrap(FromDIP(560));
         ps->Add(nt, 0, wxALL, FromDIP(8));
         page->SetSizer(ps);
@@ -212,10 +427,11 @@ public:
         txt->SetFont(wxFont(wxFontInfo(9).Family(wxFONTFAMILY_TELETYPE)));
         nb->AddPage(txt, "Full report");
         top->Add(nb, 1, wxEXPAND | wxALL, FromDIP(10));
-        auto* close = new wxButton(this, wxID_OK, "Close");
+        auto* close = new FlatButton(this, wxID_OK, "Close", FlatButton::Kind::Accent);
         top->Add(close, 0, wxALIGN_RIGHT | wxRIGHT | wxBOTTOM, FromDIP(10));
         SetAffirmativeId(wxID_OK);
         SetEscapeId(wxID_OK);
+        dialog_keys(this, [this] { EndModal(wxID_OK); }, [this] { EndModal(wxID_OK); });
         SetSizerAndFit(top);
         SetSize(FromDIP(wxSize(740, 500)));
         CentreOnScreen();
@@ -228,6 +444,7 @@ public:
     AboutDialog(wxWindow* parent, bool smartctl_used) : SmallDialog(parent, "About Hard Drive Monitor") {
         auto* top = new wxBoxSizer(wxVERTICAL);
         auto* head = new wxBoxSizer(wxHORIZONTAL);
+        const int side = FromDIP(18);
         wxIcon ic = app_icon();
         if (ic.IsOk()) {
             wxBitmap bmp;
@@ -241,32 +458,48 @@ public:
         title->SetFont(wxFontInfo(14).Bold());
         head->Add(title, 0, wxALIGN_CENTER_VERTICAL);
         top->Add(head, 0, wxALL, FromDIP(16));
-        top->Add(new wxStaticText(this, wxID_ANY, U("by Richard Reeves")), 0, wxLEFT | wxRIGHT, FromDIP(18));
-        top->Add(new wxStaticText(this, wxID_ANY, U("\u00A9 2026 Richard Reeves")), 0, wxLEFT | wxRIGHT, FromDIP(18));
+        top->Add(new wxStaticText(this, wxID_ANY, U("by Richard Reeves")), 0, wxLEFT | wxRIGHT, side);
+        top->Add(new MutedText(this, U("\u00A9 2026 Richard Reeves")), 0, wxLEFT | wxRIGHT, side);
         top->Add(new wxStaticText(this, wxID_ANY,
                                   "SMART drive health for Windows, macOS and Linux.\n"
                                   "Successor of Disk Monitor (VB.NET, Beta 0.05)."),
-                 0, wxLEFT | wxRIGHT | wxTOP, FromDIP(18));
-        top->Add(new wxStaticText(this, wxID_ANY,
-                                  "SMART data is read natively through the operating system\n"
-                                  "(no extra tools needed). RAID arrays: Linux md, Storage Spaces,\n"
-                                  "Intel RST, AppleRAID and hardware RAID controllers."),
-                 0, wxLEFT | wxRIGHT | wxTOP, FromDIP(18));
+                 0, wxLEFT | wxRIGHT | wxTOP, side);
+        top->Add(new MutedText(this,
+                               "SMART data is read natively through the operating system\n"
+                               "(no extra tools needed). RAID arrays: Linux md, Storage Spaces,\n"
+                               "Intel RST, AppleRAID and hardware RAID controllers."),
+                 0, wxLEFT | wxRIGHT | wxTOP, side);
         if (smartctl_used) {   // credit smartmontools only when the optional fallback was actually used
-            top->Add(new wxStaticText(this, wxID_ANY,
-                                      "Some drives were read with the optional smartmontools (smartctl)\n"
-                                      "fallback, which is free software licensed under the GNU GPL,\n"
-                                      "version 2 or later."),
-                     0, wxLEFT | wxRIGHT | wxTOP, FromDIP(18));
-            top->Add(new wxHyperlinkCtrl(this, wxID_ANY, "www.smartmontools.org", "https://www.smartmontools.org"), 0,
-                     wxLEFT | wxRIGHT, FromDIP(18));
+            top->Add(new MutedText(this,
+                                   "Some drives were read with the optional smartmontools (smartctl)\n"
+                                   "fallback, which is free software licensed under the GNU GPL,\n"
+                                   "version 2 or later."),
+                     0, wxLEFT | wxRIGHT | wxTOP, side);
+            top->Add(make_link(this, "www.smartmontools.org", "https://www.smartmontools.org"), 0, wxLEFT | wxRIGHT, side);
         }
-        top->Add(new wxHyperlinkCtrl(this, wxID_ANY, "github.com/rreeves5/hard-drive-monitor",
-                                     "https://github.com/rreeves5/hard-drive-monitor"),
-                 0, wxLEFT | wxRIGHT | wxTOP, FromDIP(18));
-        auto* ok = new wxButton(this, wxID_OK, "OK");
-        ok->SetDefault();
-        top->Add(ok, 0, wxALIGN_RIGHT | wxALL, FromDIP(12));
+        top->Add(make_link(this, "github.com/rreeves5/hard-drive-monitor", "https://github.com/rreeves5/hard-drive-monitor"),
+                 0, wxLEFT | wxRIGHT | wxTOP, side);
+
+        // Support (same wording as SuperPing; also at the end of hdmon --help / --version).
+        top->Add(new wxStaticLine(this), 0, wxEXPAND | wxLEFT | wxRIGHT | wxTOP, side);
+        auto* appeal = new wxStaticText(this, wxID_ANY, U(SUPPORT_APPEAL));
+        appeal->Wrap(FromDIP(360));
+        top->Add(appeal, 0, wxLEFT | wxRIGHT | wxTOP, side);
+        auto* label = new wxStaticText(this, wxID_ANY, U(SUPPORT_LABEL));
+        label->SetFont(ui_font(0, true));
+        top->Add(label, 0, wxLEFT | wxRIGHT | wxTOP, side);
+        auto* links = new wxFlexGridSizer(2, FromDIP(4), FromDIP(10));
+        links->Add(new wxStaticText(this, wxID_ANY, U(std::string(DONATION_CASHAPP_NAME) + ":")), 0, wxALIGN_CENTER_VERTICAL);
+        links->Add(make_link(this, U(DONATION_CASHAPP_URL), U(DONATION_CASHAPP_URL)), 0, wxALIGN_CENTER_VERTICAL);
+        links->Add(new wxStaticText(this, wxID_ANY, U(std::string(DONATION_X_NAME) + ":")), 0, wxALIGN_CENTER_VERTICAL);
+        links->Add(make_link(this, U(DONATION_X_URL), U(DONATION_X_URL)), 0, wxALIGN_CENTER_VERTICAL);
+        top->Add(links, 0, wxLEFT | wxRIGHT | wxTOP, side);
+
+        auto* ok = new FlatButton(this, wxID_OK, "OK", FlatButton::Kind::Accent);
+        top->Add(ok, 0, wxALIGN_RIGHT | wxALL, FromDIP(14));
+        SetAffirmativeId(wxID_OK);
+        SetEscapeId(wxID_OK);
+        dialog_keys(this, [this] { EndModal(wxID_OK); }, [this] { EndModal(wxID_OK); });
         SetSizerAndFit(top);
         CentreOnScreen();
         apply_theme(this);
@@ -274,6 +507,41 @@ public:
 };
 
 static void app_set_silenced(bool on);   // HdmonApp::SetSilenced (defined after the app class)
+
+// Alert header: red-tinted band (palette bad_row), warning icon + title in the critical text colour, a bad-red
+// accent line at the bottom. Reads the palette on every paint, so a theme switch can't leave white-on-white text.
+class AlertHead : public wxPanel {
+public:
+    AlertHead(wxWindow* parent, const wxString& title) : wxPanel(parent, wxID_ANY), title_(title) {
+        SetBackgroundStyle(wxBG_STYLE_PAINT);
+        wxClientDC dc(this);
+        dc.SetFont(ui_font(3, true));
+        wxSize ts = dc.GetTextExtent(title_);
+        SetMinSize(wxSize(ts.x + FromDIP(70), std::max(ts.y, FromDIP(24)) + FromDIP(22)));
+        Bind(wxEVT_PAINT, [this](wxPaintEvent&) {
+            wxAutoBufferedPaintDC dc(this);
+            const ThemePal& p = tpal();
+            wxRect r = GetClientRect();
+            dc.SetBackground(wxBrush(p.bad_row));
+            dc.Clear();
+            dc.SetPen(*wxTRANSPARENT_PEN);
+            dc.SetBrush(wxBrush(p.bad));
+            dc.DrawRectangle(0, r.height - FromDIP(3), r.width, FromDIP(3));
+            const int d = FromDIP(22), x = FromDIP(14), y = (r.height - FromDIP(3) - d) / 2;
+            wxBitmap ic = tray_bitmap(g::status_color("CRITICAL"));
+            wxImage im = ic.ConvertToImage().Rescale(d, d, wxIMAGE_QUALITY_HIGH);
+            dc.DrawBitmap(wxBitmap(im), x, y, true);
+            dc.SetFont(ui_font(3, true));
+            dc.SetTextForeground(p.bad_text);
+            wxSize ts = dc.GetTextExtent(title_);
+            dc.DrawText(title_, x + d + FromDIP(10), (r.height - FromDIP(3) - ts.y) / 2);
+        });
+        Bind(wxEVT_SIZE, [this](wxSizeEvent& e) { Refresh(); e.Skip(); });
+    }
+
+private:
+    wxString title_;
+};
 
 // VB AlertForm: red header, always on top, modeless. "Silence until next reboot" sits left of OK.
 class AlertDialog : public wxDialog {
@@ -283,15 +551,7 @@ public:
                    wxDEFAULT_DIALOG_STYLE | wxSTAY_ON_TOP) {
         SetIcon(tray_icon("CRITICAL"));
         auto* top = new wxBoxSizer(wxVERTICAL);
-        auto* head = new wxPanel(this);
-        head->SetBackgroundColour(C(g::status_color("CRITICAL")));
-        auto* hs = new wxBoxSizer(wxHORIZONTAL);
-        auto* ht = new wxStaticText(head, wxID_ANY, "Drive in danger");
-        ht->SetForegroundColour(*wxWHITE);
-        ht->SetFont(wxFontInfo(12).Bold());
-        hs->Add(ht, 0, wxALL, FromDIP(10));
-        head->SetSizer(hs);
-        top->Add(head, 0, wxEXPAND);
+        top->Add(new AlertHead(this, "Drive in danger"), 0, wxEXPAND);
         std::string body = alert_text(alerts);
         auto* bt = new wxStaticText(this, wxID_ANY, U(body));
         bt->Wrap(FromDIP(420));
@@ -305,12 +565,13 @@ public:
         });
         row->Add(quiet, 0, wxALIGN_CENTER_VERTICAL | wxLEFT, FromDIP(14));
         row->AddStretchSpacer();
-        auto* ok = new wxButton(this, wxID_OK, "OK");
+        auto* ok = new FlatButton(this, wxID_OK, "OK", FlatButton::Kind::Accent);
         row->Add(ok, 0, wxRIGHT, FromDIP(12));
         top->Add(row, 0, wxEXPAND | wxBOTTOM, FromDIP(12));
         SetSizerAndFit(top);
         Bind(wxEVT_BUTTON, [this](wxCommandEvent&) { Destroy(); }, wxID_OK);
         Bind(wxEVT_CLOSE_WINDOW, [this](wxCloseEvent&) { Destroy(); });
+        dialog_keys(this, [this] { Destroy(); }, [this] { Destroy(); });
         CentreOnScreen();
         apply_theme(this);
     }
@@ -357,12 +618,12 @@ public:
         check_->SetValue(s.auto_check);
         box->Add(check_, 0, wxALL, FromDIP(6));
         auto* crow = new wxBoxSizer(wxHORIZONTAL);
-        auto* now = new wxButton(bp, wxID_ANY, "Check now");
+        auto* now = new FlatButton(bp, wxID_ANY, "Check now", FlatButton::Kind::Plain);
         status_ = new wxStaticText(bp, wxID_ANY, U(std::string("You have ") + GUI_VERSION + "."));
         crow->Add(now, 0, wxALIGN_CENTER_VERTICAL);
         crow->Add(status_, 1, wxALIGN_CENTER_VERTICAL | wxLEFT, FromDIP(10));
         box->Add(crow, 0, wxEXPAND | wxALL, FromDIP(6));
-        auto* note = new wxStaticText(bp, wxID_ANY,
+        auto* note = new MutedText(bp,
                                       "Off by default; it only notifies. Updates are installed only when you\n"
                                       "click Check now, and are checked with SHA-256 first.");
         box->Add(note, 0, wxLEFT | wxRIGHT | wxBOTTOM, FromDIP(6));
@@ -377,17 +638,16 @@ public:
         top->Add(box, 0, wxEXPAND | wxLEFT | wxRIGHT | wxTOP, pad);
         now->Bind(wxEVT_BUTTON, [this](wxCommandEvent&) { CheckNow(); });
 
-        auto* btns = new wxStdDialogButtonSizer();
-        auto* ok = new wxButton(this, wxID_OK, "OK");
-        ok->SetDefault();
-        btns->AddButton(ok);
-        btns->AddButton(new wxButton(this, wxID_CANCEL, "Cancel"));
-        btns->Realize();
+        auto* btns = new wxBoxSizer(wxHORIZONTAL);
+        btns->Add(new FlatButton(this, wxID_OK, "OK", FlatButton::Kind::Accent), 0, wxRIGHT, FromDIP(8));
+        btns->Add(new FlatButton(this, wxID_CANCEL, "Cancel", FlatButton::Kind::Plain), 0);
         top->Add(btns, 0, wxALIGN_RIGHT | wxALL, pad);
+        SetAffirmativeId(wxID_OK);
+        SetEscapeId(wxID_CANCEL);
+        dialog_keys(this, [this] { EndModal(wxID_OK); }, [this] { EndModal(wxID_CANCEL); });
         SetSizerAndFit(top);
         CentreOnScreen();
         apply_theme(this);
-        note->SetForegroundColour(tpal().muted);
     }
 
     bool RunAtStart() const { return run_->GetValue(); }
@@ -468,15 +728,21 @@ class MainFrame : public wxFrame {
 public:
     MainFrame() : wxFrame(nullptr, wxID_ANY, U(std::string("Hard Drive Monitor ") + GUI_VERSION)) {
         SetIcon(app_icon());
+        // SuperPing layout: window background, the drive list inside a rounded card, muted uppercase header.
         auto* panel = new wxPanel(this);
         auto* top = new wxBoxSizer(wxVERTICAL);
-        list_ = new wxListCtrl(panel, wxID_ANY, wxDefaultPosition, wxDefaultSize, wxLC_REPORT | wxLC_SINGLE_SEL);
-        list_->AppendColumn("Drive", wxLIST_FORMAT_LEFT, FromDIP(150));
-        list_->AppendColumn("Model", wxLIST_FORMAT_LEFT, FromDIP(270));
-        list_->AppendColumn("Size", wxLIST_FORMAT_RIGHT, FromDIP(90));
-        list_->AppendColumn("Temp", wxLIST_FORMAT_RIGHT, FromDIP(70));
-        list_->AppendColumn("Health", wxLIST_FORMAT_RIGHT, FromDIP(350));
-        top->Add(list_, 1, wxEXPAND);
+        auto* card = new Card(panel);
+        auto* cs = new wxBoxSizer(wxVERTICAL);
+        list_ = new wxListCtrl(card, wxID_ANY, wxDefaultPosition, wxDefaultSize,
+                               wxLC_REPORT | wxLC_SINGLE_SEL | wxBORDER_NONE);
+        list_->AppendColumn("DRIVE", wxLIST_FORMAT_LEFT, FromDIP(150));
+        list_->AppendColumn("MODEL", wxLIST_FORMAT_LEFT, FromDIP(270));
+        list_->AppendColumn("SIZE", wxLIST_FORMAT_RIGHT, FromDIP(90));
+        list_->AppendColumn("TEMP", wxLIST_FORMAT_RIGHT, FromDIP(70));
+        list_->AppendColumn("HEALTH", wxLIST_FORMAT_RIGHT, FromDIP(350));
+        cs->Add(list_, 1, wxEXPAND | wxALL, FromDIP(2));
+        card->SetSizer(cs);
+        top->Add(card, 1, wxEXPAND | wxALL, FromDIP(10));
         panel->SetSizer(top);
         CreateStatusBar(1);
         SetClientSize(FromDIP(wxSize(980, 300)));
@@ -522,8 +788,9 @@ public:
         Fill();
     }
 
-    // Array rows: bold, ▼/▶ arrow, the array's status colour, state text ("Degraded", "Rebuilding 45.0%") in
-    // the Health column; members indented under it. Same palette as plain drive rows.
+    // SuperPing-style rows: card / alt-row striping, a coloured "●" status dot before the name, the row text in the
+    // status colour (OK green, warning amber, no data muted) and critical rows tinted red. Array rows: bold, ▼/▶
+    // arrow, state text ("Degraded", "Rebuilding 45.0%") in the Health column; members indented under it.
     void Fill() {
         long keep = list_->GetNextItem(-1, wxLIST_NEXT_ALL, wxLIST_STATE_SELECTED);
         rows_ = g::display_rows(results_, arrays_, collapsed_);
@@ -533,20 +800,11 @@ public:
         bold.SetWeight(wxFONTWEIGHT_BOLD);
         for (long i = 0; i < static_cast<long>(rows_.size()); ++i) {
             const auto& r = rows_[i];
-            list_->InsertItem(i, U(r.cells[0]));
+            list_->InsertItem(i, U(g::with_status_dot(r.cells[0])));
             for (int c = 1; c < 5; ++c) list_->SetItem(i, c, U(r.cells[c]));
-            if (g_dark) {
-                const char* tint = hdmon::palette::ROW_UNKNOWN_DARK;
-                const char* text = hdmon::palette::ROW_TEXT_DARK_UNKNOWN;
-                if (r.status == "OK") { tint = hdmon::palette::ROW_OK_DARK; text = hdmon::palette::ROW_TEXT_DARK; }
-                else if (r.status == "WARNING") { tint = hdmon::palette::ROW_WARNING_DARK; text = hdmon::palette::ROW_TEXT_DARK; }
-                else if (r.status == "CRITICAL") { tint = hdmon::palette::ROW_CRITICAL_DARK; text = hdmon::palette::ROW_TEXT_DARK; }
-                list_->SetItemBackgroundColour(i, C(tint));
-                list_->SetItemTextColour(i, C(text));
-            } else {
-                list_->SetItemBackgroundColour(i, C(g::row_tint(r.status)));
-                list_->SetItemTextColour(i, C(hdmon::palette::ROW_TEXT));
-            }
+            g::RowColours rc = g::row_colours(r.status, static_cast<size_t>(i), g_dark);
+            list_->SetItemBackgroundColour(i, C(rc.bg));
+            list_->SetItemTextColour(i, C(rc.fg));
             if (r.bold) list_->SetItemFont(i, bold);
         }
         if (keep >= 0 && keep < list_->GetItemCount()) list_->SetItemState(keep, wxLIST_STATE_SELECTED, wxLIST_STATE_SELECTED);
@@ -571,7 +829,10 @@ public:
         wxClientDC dc(list_);
         for (const auto& r : rows_) {
             dc.SetFont(r.bold ? bold : list_->GetFont());
-            for (int c = 0; c < 5; ++c) mins[c] = std::max(mins[c], dc.GetTextExtent(U(r.cells[c])).GetWidth() + pad);
+            for (int c = 0; c < 5; ++c) {
+                std::string t = c == 0 ? g::with_status_dot(r.cells[0]) : r.cells[c];
+                mins[c] = std::max(mins[c], dc.GetTextExtent(U(t)).GetWidth() + pad);
+            }
         }
         auto w = g::fit_column_widths(mins, hdr, avail, 1);                // Model takes the slack
         for (int c = 0; c < 5; ++c)
@@ -637,6 +898,11 @@ public:
     void ScanNow();
     void ExitApp();
     void ChooseTheme(const std::string& theme);
+    // Open alert windows (modeless) follow a theme switch too.
+    void ApplyThemeAll() {
+        for (wxWindow* w : wxTopLevelWindows)
+            if (w != frame_ && dynamic_cast<AlertDialog*>(w)) apply_theme(w);
+    }
     void SetSilenced(bool on) {   // alert window checkbox + tray menu item
         hdmon::set_silenced(on);
         Refresh();
@@ -690,13 +956,12 @@ TrayIcon::TrayIcon() {
 
 wxMenu* TrayIcon::MakeMenu() {
     auto* m = new wxMenu;
-    auto* open = new wxMenuItem(m, ID_OPEN, "Open");
+    m->Append(ID_OPEN, "Open");
 #ifdef __WXMSW__
-    wxFont f = open->GetFont();
-    f.SetWeight(wxFONTWEIGHT_BOLD);
-    open->SetFont(f);
+    // Bold "Open" via the native default item. A custom item font would make wx owner-draw the whole menu, which
+    // stays light in dark mode; the native menu follows the app theme (set_dark / msw_dark_menus).
+    ::SetMenuDefaultItem(reinterpret_cast<HMENU>(m->GetHMenu()), ID_OPEN, FALSE);
 #endif
-    m->Append(open);
     m->Append(ID_SCAN, "Scan Now");
     m->Append(ID_OPTIONS, "Options");
     m->Append(ID_ABOUT, "About");
@@ -896,7 +1161,10 @@ int HdmonApp::OnExit() {
 }
 
 void HdmonApp::ShowWindow() {
-    if (!frame_) frame_ = new MainFrame();
+    if (!frame_) {
+        frame_ = new MainFrame();
+        SetTopWindow(frame_);   // theme-change messages go to the real window, not the tray's hidden one
+    }
     frame_->ShowScan(last_.results, last_.arrays, have_, scanning_, StatusLine());
     frame_->Show();
     if (frame_->IsIconized()) frame_->Iconize(false);
@@ -930,6 +1198,7 @@ void HdmonApp::ShowOptions() {
     settings_ = res;
     set_dark(settings_.theme != "light");
     if (frame_) frame_->ApplyTheme();
+    ApplyThemeAll();
     ApplyTimer();
 }
 
@@ -949,6 +1218,7 @@ void HdmonApp::ChooseTheme(const std::string& theme) {
     g::save_gui_settings(config_, settings_, &err);
     set_dark(settings_.theme != "light");
     if (frame_) frame_->ApplyTheme();
+    ApplyThemeAll();
 }
 
 void HdmonApp::Notify(const std::string& title, const std::string& body, bool error) {
@@ -1082,7 +1352,7 @@ int WINAPI WinMain(HINSTANCE h, HINSTANCE prev, LPSTR, int show) {
                 FILE* f = nullptr;
                 freopen_s(&f, "CONOUT$", "w", stdout);
             }
-            std::printf("Hard Drive Monitor (hdmon-gui) %s\n", GUI_VERSION);
+            std::printf("Hard Drive Monitor (hdmon-gui) %s\n%s\n\n%s", GUI_VERSION, COPYRIGHT_ASCII, SUPPORT_TEXT);
             std::fflush(stdout);
             return 0;
         }
@@ -1094,14 +1364,14 @@ int main(int argc, char** argv) {
     for (int i = 1; i < argc; ++i) {
         std::string a = argv[i];
         if (a == "--version") {
-            std::printf("Hard Drive Monitor (hdmon-gui) %s\n", GUI_VERSION);
+            std::printf("Hard Drive Monitor (hdmon-gui) %s\n%s\n\n%s", GUI_VERSION, COPYRIGHT_ASCII, SUPPORT_TEXT);
             return 0;
         }
         if (a == "-h" || a == "--help") {
             std::printf("usage: hdmon-gui [--show] [--from-json FILE_OR_DIR]... [--config FILE] [--db FILE]\n"
                         "                 [--open options|about|details|raid|tray-menu] [--version]\n\n"
                         "Hard Drive Monitor desktop app: tray icon (app icon inside a status circle), drive list,\n"
-                        "hourly background scans. The command-line tool is `hdmon`.\n");
+                        "hourly background scans. The command-line tool is `hdmon`.\n\n%s", SUPPORT_TEXT);
             return 0;
         }
     }

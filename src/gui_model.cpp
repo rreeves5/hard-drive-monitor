@@ -30,11 +30,23 @@ std::string status_color(const std::string& s) {
     return palette::STATUS_UNKNOWN;
 }
 
-std::string row_tint(const std::string& s) {
-    if (s == "OK") return palette::ROW_OK;
-    if (s == "WARNING") return palette::ROW_WARNING;
-    if (s == "CRITICAL") return palette::ROW_CRITICAL;
-    return palette::ROW_UNKNOWN;
+RowColours row_colours(const std::string& s, size_t index, bool dark) {
+    const palette::Theme& t = palette::theme(dark);
+    RowColours c{index % 2 ? t.alt_row : t.card, t.muted, palette::STATUS_UNKNOWN};
+    if (s == "OK") c.fg = c.dot = t.good;
+    else if (s == "WARNING") c.fg = c.dot = t.warn;
+    else if (s == "CRITICAL") { c.bg = t.bad_row; c.fg = t.bad_text; c.dot = t.bad; }
+    return c;
+}
+
+std::string with_status_dot(const std::string& cell0) {
+    size_t i = 0;
+    while (i < cell0.size() && cell0[i] == ' ') ++i;
+    for (const char* arrow : {"\u25BC ", "\u25B6 "}) {
+        std::string a(arrow);
+        if (cell0.compare(i, a.size(), a) == 0) { i += a.size(); break; }
+    }
+    return cell0.substr(0, i) + palette::STATUS_DOT + " " + cell0.substr(i);
 }
 
 std::string status_label(const std::string& s) {

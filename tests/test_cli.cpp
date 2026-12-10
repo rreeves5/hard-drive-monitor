@@ -79,6 +79,14 @@ TEST_CASE("install-service dry run") {
 TEST_CASE("version and usage errors") {
     auto r = run({"--version"});
     CHECK(th::has(r.out, "Hard Drive Monitor"));
+    CHECK(r.out.rfind("Hard Drive Monitor (hdmon) Beta V ", 0) == 0);   // first line is the version (installers read it)
+    CHECK(th::has(r.out, "please help support me"));
+    CHECK(th::has(r.out, "Support Hard Drive Monitor:"));
+    CHECK(th::has(r.out, "https://cash.app/$RichardReeves5"));
+    CHECK(th::has(r.out, "https://x.com/rreeves5"));
+    r = run({"--help"});
+    CHECK(th::has(r.out, "Support Hard Drive Monitor:"));
+    CHECK(th::has(r.out, "https://cash.app/$RichardReeves5"));
     CHECK(run({}).rc == 2);
     CHECK(run({"bogus"}).rc == 2);
     CHECK(run({"status", "--nope"}).rc == 2);

@@ -152,7 +152,7 @@ $state = [pscustomobject]@{
 $state | ConvertTo-Json | Set-Content -Path $StateFile -Encoding UTF8
 
 $exe = Join-Path $BinDir 'hdmon.exe'
-$ver = & $exe --version
+$ver = & $exe --version | Select-Object -First 1
 Say "Installed: $ver ($Method, $exe)"
 $IsAdmin = Test-Admin
 # SMART is read natively (DeviceIoControl); smartmontools is not needed. If it is installed it is used only

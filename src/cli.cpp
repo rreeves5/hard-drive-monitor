@@ -14,6 +14,7 @@
 #include "config.hpp"
 #include "render.hpp"
 #include "service.hpp"
+#include "support.hpp"
 #include "update.hpp"
 
 namespace hdmon {
@@ -98,7 +99,7 @@ std::string main_usage() {
     o << "\ncommon options: --json  --color {auto,always,never}  --config FILE  --db FILE\n"
          "                --from-json FILE_OR_DIR (repeatable; status/detail/check/watch/selftest)\n"
          "                --no-record / --record (status/check/watch)\n\n"
-         "Run `hdmon COMMAND -h` for command help.\n";
+         "Run `hdmon COMMAND -h` for command help.\n\n" << SUPPORT_TEXT;
     return o.str();
 }
 
@@ -125,7 +126,7 @@ Args parse(const std::vector<std::string>& argv) {
     size_t i = 0;
     if (argv.empty()) throw UsageError("the following arguments are required: COMMAND");
     if (argv[0] == "-h" || argv[0] == "--help") throw HelpRequested{main_usage()};
-    if (argv[0] == "--version") throw HelpRequested{std::string("Hard Drive Monitor (hdmon) ") + VERSION + "\n"};
+    if (argv[0] == "--version") throw HelpRequested{std::string("Hard Drive Monitor (hdmon) ") + VERSION + "\n" + COPYRIGHT_ASCII + "\n\n" + SUPPORT_TEXT};
     if (argv[0] == "serve") throw UsageError("`serve` (web dashboard) is not available in the native build; use `hdmon status` or `--json`");
     auto it = all.find(argv[0]);
     if (it == all.end()) throw UsageError("invalid choice: '" + argv[0] + "'");

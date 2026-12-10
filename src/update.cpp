@@ -212,7 +212,9 @@ UpdateHooks default_update_hooks() {
     h.caps_set = [](const std::string& p, const std::string& b, std::string& e) { return file_caps_set(p, b, e); };
     h.version_of = [](const std::string& exe) {
         auto r = run_cmd({exe, "--version"}, 30);
-        return r.rc == 0 ? trim(r.out) : std::string();
+        if (r.rc != 0) return std::string();
+        std::string out = trim(r.out);
+        return out.substr(0, out.find('\n'));   // first line: "Hard Drive Monitor (hdmon) Beta V x"
     };
     return h;
 }
